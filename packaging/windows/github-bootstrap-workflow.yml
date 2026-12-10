@@ -1,0 +1,158 @@
+name: Windows package from source snapshot
+
+on:
+  push:
+    paths:
+      - "__SOURCE_ZIP__"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Preserve hash-pinned source bytes
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw "git config --global core.autocrlf failed" }
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Initialize run evidence
+        shell: pwsh
+        run: |
+          $evidence = Join-Path $env:GITHUB_WORKSPACE "action-evidence"
+          New-Item $evidence -ItemType Directory -Force | Out-Null
+          @{
+            schemaVersion = 1
+            status = "started"
+            error = $null
+            sourceArchive = "__SOURCE_ZIP__"
+            sourceArchiveSha256 = "__SOURCE_SHA256__"
+            sourceProvenance = "allowlisted current workspace snapshot; not historical Git history"
+            windowsRunner = $env:RUNNER_OS
+          } | ConvertTo-Json | Set-Content (Join-Path $evidence "bootstrap-run.json") -Encoding utf8
+
+      - name: Verify and extract source snapshot
+        shell: pwsh
+        run: |
+          try {
+            $zip = Join-Path $env:GITHUB_WORKSPACE "__SOURCE_ZIP__"
+            $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne "__SOURCE_SHA256__") { throw "Source ZIP checksum mismatch: $actual" }
+            $source = Join-Path $env:RUNNER_TEMP "vizshift-current-source"
+            if (Test-Path $source) { Remove-Item $source -Recurse -Force }
+            Expand-Archive $zip $source
+            "VIZSHIFT_SOURCE=$source" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+            "VIZSHIFT_SOURCE_ARCHIVE_SHA256=__SOURCE_SHA256__" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          } catch {
+            $record = Get-Content "action-evidence/bootstrap-run.json" -Raw | ConvertFrom-Json
+            $record.status = "failed"
+            $record.error = $_.Exception.Message
+            $record | ConvertTo-Json | Set-Content "action-evidence/bootstrap-run.json" -Encoding utf8
+            throw
+          }
+
+      - name: Create truthful clean snapshot commit
+        shell: pwsh
+        working-directory: ${{ env.VIZSHIFT_SOURCE }}
+        run: |
+          git init
+          if ($LASTEXITCODE -ne 0) { throw "git init failed" }
+          git config core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw "git config core.autocrlf failed" }
+          git config user.name "VizShift private Windows build"
+          if ($LASTEXITCODE -ne 0) { throw "git config user.name failed" }
+          git config user.email "windows-build@invalid.example"
+          if ($LASTEXITCODE -ne 0) { throw "git config user.email failed" }
+          git add --all
+          if ($LASTEXITCODE -ne 0) { throw "git add failed" }
+          git commit -m "Current allowlisted source snapshot"
+          if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
+          $sourceStatus = @(git status --porcelain=v1 --untracked-files=all)
+          if ($LASTEXITCODE -ne 0) { throw "git status failed" }
+          if ($sourceStatus.Count -ne 0) { throw "Snapshot checkout is not clean" }
+
+      - name: Retrieve private immutable historical package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ env.VIZSHIFT_SOURCE }}
+        run: |
+          $baseline = Join-Path $env:RUNNER_TEMP ("vizshift-baseline-" + [guid]::NewGuid())
+          ./packaging/windows/fetch-baseline.ps1 -Output $baseline
+          "VIZSHIFT_BASELINE=$baseline" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build and run real Windows smoke checks
+        shell: pwsh
+        working-directory: ${{ env.VIZSHIFT_SOURCE }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = Join-Path $env:VIZSHIFT_SOURCE "releases/windows"
+          New-Item $out -ItemType Directory -Force | Out-Null
+          $status = "failed"
+          $errorMessage = $null
+          try {
+            ./packaging/windows/package.ps1
+            & "$out/stage/runtime/node.exe" --test packaging/windows/contracts.test.mjs packaging/windows/upgrade-version.test.cjs
+            if ($LASTEXITCODE -ne 0) { throw "Windows harness preflight tests failed." }
+            ./packaging/windows/smoke.ps1 -BaselineDirectory $env:VIZSHIFT_BASELINE
+            & "$out/stage/runtime/node.exe" packaging/windows/validate-release.mjs $out
+            if ($LASTEXITCODE -ne 0) { throw "Windows release evidence consistency failed." }
+            $status = "completed"
+          } catch {
+            $errorMessage = $_.Exception.Message
+            throw
+          } finally {
+            @{
+              schemaVersion = 1
+              status = $status
+              error = $errorMessage
+              sourceArchive = "__SOURCE_ZIP__"
+              sourceArchiveSha256 = "__SOURCE_SHA256__"
+              sourceProvenance = "allowlisted current workspace snapshot; not historical Git history"
+              windowsRunner = $env:RUNNER_OS
+            } | ConvertTo-Json | Set-Content (Join-Path $env:GITHUB_WORKSPACE "action-evidence/bootstrap-run.json") -Encoding utf8
+          }
+
+      - name: Record setup failure
+        if: failure()
+        shell: pwsh
+        run: |
+          $path = "action-evidence/bootstrap-run.json"
+          if (Test-Path $path) {
+            $record = Get-Content $path -Raw | ConvertFrom-Json
+            if ($record.status -ne "failed") {
+              $record.status = "failed"
+              $record.error = "Workflow failed before package/smoke completion; inspect the private Actions log."
+              $record | ConvertTo-Json | Set-Content $path -Encoding utf8
+            }
+          }
+
+      - name: Upload private package and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vizshift-windows-x64-run-${{ github.run_number }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            action-evidence/bootstrap-run.json
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/manifest.json
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/security-audit.json
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/dependency-inventory.json
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/audit-full.json
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/audit-full.stderr.txt
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/audit-production.json
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/audit-production.stderr.txt
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/verification.json
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/browser-fresh.json
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/browser-resume.json
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/browser-screenshots/
+            ${{ env.VIZSHIFT_SOURCE }}/releases/windows/vizshift-*-win32-x64.zip

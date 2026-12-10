@@ -1,0 +1,48 @@
+# NON-PRODUCTION development/pilot posture.
+# Uses one deterministic web and worker pod, a chart-managed Secret, and a
+# retained local PVC. Supply throwaway secret.data values at install time;
+# never commit credentials to this file.
+deployment:
+  profile: development
+
+externalSecrets:
+  enabled: false
+secret:
+  create: true
+  data: {}
+
+image:
+  pullPolicy: IfNotPresent
+
+web:
+  replicaCount: 1
+  env:
+    WORKER_MODE: external
+    NODE_ENV: development
+  hpa:
+    enabled: false
+  pdb:
+    enabled: false
+worker:
+  replicaCount: 1
+  env:
+    WORKER_MODE: external
+    NODE_ENV: development
+  hpa:
+    enabled: false
+  pdb:
+    enabled: false
+
+serviceMonitor:
+  enabled: false
+networkPolicy:
+  enabled: false
+
+config:
+  STORAGE_DRIVER: local
+
+persistence:
+  enabled: true
+  accessMode: ReadWriteOnce
+  size: 10Gi
+  keep: true

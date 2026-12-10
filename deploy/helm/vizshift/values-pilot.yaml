@@ -1,0 +1,19 @@
+# Pilot tier — ~50 active analysts, single-region single-replica DB.
+# Sized to fit on a single 3-node OpenShift starter cluster.
+web:
+  replicaCount: 2
+  hpa:
+    minReplicas: 2
+    maxReplicas: 4
+  resources:
+    requests: { cpu: "300m", memory: "512Mi" }
+    limits:   { cpu: "1",    memory: "2Gi" }
+worker:
+  replicaCount: 2
+  hpa:
+    minReplicas: 2
+    maxReplicas: 6
+    targetQueueDepthPerReplica: 8
+  resources:
+    requests: { cpu: "500m", memory: "1Gi" }
+    limits:   { cpu: "2",    memory: "4Gi" }

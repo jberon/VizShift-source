@@ -1,0 +1,40 @@
+Thanks for installing {{ .Chart.Name }} v{{ .Chart.Version }} (app v{{ .Chart.AppVersion }}).
+
+Release: {{ .Release.Name }}
+Namespace: {{ .Release.Namespace }}
+Profile: {{ .Values.deployment.profile }}
+{{- if eq .Values.deployment.profile "development" }}
+  ⚠ NON-PRODUCTION development posture
+{{- end }}
+
+Components installed:
+{{- if .Values.web.enabled }}
+  ✓ web ({{ .Values.web.replicaCount }} replica(s){{ if .Values.web.hpa.enabled }}, HPA {{ .Values.web.hpa.minReplicas }}-{{ .Values.web.hpa.maxReplicas }}{{ end }})
+{{- end }}
+{{- if .Values.worker.enabled }}
+  ✓ worker ({{ .Values.worker.replicaCount }} replica(s){{ if .Values.worker.hpa.enabled }}, HPA {{ .Values.worker.hpa.minReplicas }}-{{ .Values.worker.hpa.maxReplicas }}{{ end }})
+{{- end }}
+  · Windows sidecars (postprocess + visual-fidelity) poll the API
+    directly from the Packer-built VMs — no Linux-side bridge pods.
+{{- if .Values.networkPolicy.enabled }}
+  ✓ NetworkPolicy (default-deny + egress allowlist)
+{{- else }}
+  ⚠ NetworkPolicy DISABLED — production installs MUST enable this.
+{{- end }}
+{{- if .Values.externalSecrets.enabled }}
+  ✓ ExternalSecret syncing from {{ .Values.externalSecrets.secretStoreRef.name }} ({{ .Values.externalSecrets.vaultPath }})
+{{- else if .Values.secret.create }}
+  ⚠ chart-managed Secret in use — DO NOT use this in production. Switch to externalSecrets.enabled=true.
+{{- end }}
+{{- if .Values.persistence.enabled }}
+  ✓ persistent local storage claim {{ include "vizshift.persistenceClaimName" . }} mounted at {{ .Values.persistence.mountPath }}
+{{- end }}
+
+Verify the release:
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+  kubectl -n {{ .Release.Namespace }} get hpa,pdb,networkpolicy -l app.kubernetes.io/instance={{ .Release.Name }}
+
+Smoke-test conversions:
+  bash scripts/helm-smoke.sh {{ .Release.Name }} {{ .Release.Namespace }}
+
+DR runbook + quarterly exercise: docs/dr-runbook.md

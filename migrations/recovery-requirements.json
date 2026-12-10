@@ -1,0 +1,360 @@
+{
+  "schemaVersion": 2,
+  "migrations": [
+    {
+      "provider": "mssql",
+      "filename": "0001_initial.sql",
+      "sha256": "96ab4c4917b720c99cc84331c366336f1a7a69ba0f1a806345ca92bdf8f64b6e",
+      "operations": ["delete-from"],
+      "classification": "baseline-forward-only",
+      "rationale": "Reviewed baseline: creates the initial schema; teardown means replacing the database, not recovering pre-existing rows.",
+      "freshInstallExempt": true,
+      "recoveryRequired": false,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "preState": [],
+      "nonRecoveryProof": {
+        "kind": "fresh-install-baseline",
+        "verificationTest": "scripts/migration-recovery.test.ts",
+        "reviewedAt": "2026-09-01",
+        "why": "The lexical DELETE signal is a foreign-key action in the hash-pinned empty-schema baseline, not executable row deletion."
+      }
+    },
+    {
+      "provider": "mssql",
+      "filename": "0018_schema_migrations.sql",
+      "sha256": "52b6e6fc8ddc18760ea2f2cb9797ce220f24aca663649d71088518f5894eec47",
+      "operations": [],
+      "classification": "rollback-floor-additive",
+      "rationale": "Reviewed additive ledger bootstrap; it is a rollback floor because removing migration history is operationally unsafe, but forward apply does not destroy application data.",
+      "freshInstallExempt": true,
+      "recoveryRequired": false,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "preState": [],
+      "nonRecoveryProof": {
+        "kind": "reviewed-additive-declaration",
+        "verificationTest": "scripts/migration-recovery.test.ts",
+        "reviewedAt": "2026-09-01",
+        "why": "The exact migration only creates the migration ledger when absent and has an empty conservative scanner operation set."
+      }
+    },
+    {
+      "provider": "mssql",
+      "filename": "0023_abac_approvals.sql",
+      "sha256": "0f0febc1b93f637f0c6067c4fec341f4def6c00f5835dbaf7f4e652d3bf3ea4f",
+      "operations": ["alter-table", "update", "delete-from", "drop-object"],
+      "classification": "irreversible-default-backfill",
+      "rationale": "Null or blank authorization metadata is overwritten with defaults and cannot be reconstructed by the down migration.",
+      "freshInstallExempt": true,
+      "recoveryRequired": true,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "captureBoundary": {
+        "batchIndex": 4,
+        "batchCount": 9,
+        "safeSetup": [
+          {
+            "batchIndex": 1,
+            "sha256": "558cc84bac96b1a0f3e5246190016e79322bfdd41c4fbe9ab18a35e1a825f05f",
+            "classification": "guarded-additive-column",
+            "reason": "Hash-reviewed COL_LENGTH guard adds data_class with constraints and a replay-safe default before its pre-state probe."
+          },
+          {
+            "batchIndex": 2,
+            "sha256": "0da207888b53754c0065b768f9a3f5ee05d40c2828407a1d3001ce6f7ffbf612",
+            "classification": "guarded-additive-column",
+            "reason": "Hash-reviewed COL_LENGTH guard adds nullable workspace_target without changing existing values."
+          },
+          {
+            "batchIndex": 3,
+            "sha256": "df55ac29c6156ee662ae196c181f45d62fc37341b69f3db1aadd970cbff4ca6b",
+            "classification": "guarded-additive-column",
+            "reason": "Hash-reviewed COL_LENGTH guard adds approval_state with constraints and a replay-safe default before its pre-state probe."
+          }
+        ]
+      },
+      "preState": [
+        {
+          "name": "conversion-jobs-abac-defaults",
+          "countSql": "SELECT COUNT_BIG(*) AS row_count FROM [conversion_jobs] WHERE [data_class] IS NULL OR LTRIM(RTRIM([data_class])) = '' OR [approval_state] IS NULL OR LTRIM(RTRIM([approval_state])) = '';",
+          "rowsSql": "SELECT TOP (10000) [id], [data_class], [approval_state], [status], [created_at], [updated_at] FROM [conversion_jobs] WHERE [data_class] IS NULL OR LTRIM(RTRIM([data_class])) = '' OR [approval_state] IS NULL OR LTRIM(RTRIM([approval_state])) = '' ORDER BY [id];",
+          "maxRows": 10000,
+          "checksumColumns": ["id", "data_class", "approval_state", "status", "created_at", "updated_at"]
+        }
+      ]
+    },
+    {
+      "provider": "mssql",
+      "filename": "0042_user_tool_state.sql",
+      "sha256": "877fce64281cf4b994d1efbdc75d4d3041b0fab75e48bac24446e5b8011b7ff9",
+      "operations": [],
+      "classification": "additive-or-declaration",
+      "rationale": "Adds user tool-state persistence tables and indexes without mutating or removing existing rows or schema objects.",
+      "freshInstallExempt": true,
+      "recoveryRequired": false,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "preState": [],
+      "nonRecoveryProof": {
+        "kind": "reviewed-additive-declaration",
+        "verificationTest": "scripts/migration-recovery.test.ts",
+        "reviewedAt": "2026-09-01",
+        "why": "The exact hash-pinned bytes contain only additive CREATE TABLE and CREATE INDEX declarations and scan to an explicit empty operation list."
+      }
+    },
+    {
+      "provider": "mssql",
+      "filename": "0047_conversion_jobs_is_sample_data.sql",
+      "sha256": "f99fd69fecfb5f3affc1d50ee82d8e0a0e232611e32b499a8df35bb35ae76aa3",
+      "operations": ["alter-table", "update"],
+      "classification": "irreversible-provenance-backfill",
+      "rationale": "Legacy provenance signals are collapsed into a sample-data bit and the original inference cannot be safely reversed.",
+      "freshInstallExempt": true,
+      "recoveryRequired": true,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "captureBoundary": {
+        "batchIndex": 2,
+        "batchCount": 2,
+        "safeSetup": [
+          {
+            "batchIndex": 1,
+            "sha256": "088ca95dfa61988a235b0856f505385c078a5580dcc0244c094f9d6a0379ee6b",
+            "classification": "guarded-additive-column",
+            "reason": "Hash-reviewed sys.columns guard adds is_sample_data with a replay-safe default before the provenance probe."
+          }
+        ]
+      },
+      "preState": [
+        {
+          "name": "conversion-jobs-sample-provenance",
+          "countSql": "SELECT COUNT_BIG(*) AS row_count FROM [conversion_jobs] WHERE [submitted_by] = 'Sample Data Loader' AND [tags] LIKE '%\"sample-data\"%' AND [is_sample_data] = 0;",
+          "rowsSql": "SELECT TOP (10000) [id], [is_sample_data], [status], [created_at], [updated_at] FROM [conversion_jobs] WHERE [submitted_by] = 'Sample Data Loader' AND [tags] LIKE '%\"sample-data\"%' AND [is_sample_data] = 0 ORDER BY [id];",
+          "maxRows": 10000,
+          "checksumColumns": ["id", "is_sample_data", "status", "created_at", "updated_at"]
+        }
+      ]
+    },
+    {
+      "provider": "mssql",
+      "filename": "0058_chat_owner_required.sql",
+      "sha256": "88daebd0c54dbcef896856ced069d91e94fc9ce78f28a9ddb68526339da50b3a",
+      "operations": ["delete-from", "alter-table"],
+      "classification": "destructive-delete-cascade",
+      "rationale": "Deletes ownerless conversations and cascades to messages, shares, and wizard state; only backup restore can recover them.",
+      "freshInstallExempt": true,
+      "recoveryRequired": true,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "captureBoundary": {
+        "batchIndex": 1,
+        "batchCount": 2,
+        "safeSetup": []
+      },
+      "preState": [
+        {
+          "name": "ownerless-chat-conversations",
+          "countSql": "SELECT COUNT_BIG(*) AS row_count FROM [chat_conversations] c WHERE c.[user_id] IS NULL;",
+          "rowsSql": "SELECT TOP (10000) c.[id] AS conversation_id, c.[created_at], c.[updated_at] FROM [chat_conversations] c WHERE c.[user_id] IS NULL ORDER BY c.[id];",
+          "maxRows": 10000,
+          "checksumColumns": ["conversation_id", "created_at", "updated_at"]
+        },
+        {
+          "name": "ownerless-chat-messages",
+          "countSql": "SELECT COUNT_BIG(*) AS row_count FROM [chat_messages] m JOIN [chat_conversations] c ON c.[id]=m.[conversation_id] WHERE c.[user_id] IS NULL;",
+          "rowsSql": "SELECT TOP (10000) m.[id], m.[conversation_id], m.[role], m.[created_at] FROM [chat_messages] m JOIN [chat_conversations] c ON c.[id]=m.[conversation_id] WHERE c.[user_id] IS NULL ORDER BY m.[id];",
+          "maxRows": 10000,
+          "checksumColumns": ["id", "conversation_id", "role", "created_at"]
+        },
+        {
+          "name": "ownerless-chat-shares",
+          "countSql": "SELECT COUNT_BIG(*) AS row_count FROM [shared_conversations] s JOIN [chat_conversations] c ON c.[id]=s.[conversation_id] WHERE c.[user_id] IS NULL;",
+          "rowsSql": "SELECT TOP (10000) s.[id], s.[conversation_id], s.[shared_by], s.[expires_at], s.[created_at] FROM [shared_conversations] s JOIN [chat_conversations] c ON c.[id]=s.[conversation_id] WHERE c.[user_id] IS NULL ORDER BY s.[id];",
+          "maxRows": 10000,
+          "checksumColumns": ["id", "conversation_id", "shared_by", "expires_at", "created_at"]
+        },
+        {
+          "name": "ownerless-chat-wizards",
+          "countSql": "SELECT COUNT_BIG(*) AS row_count FROM [chat_wizards] w JOIN [chat_conversations] c ON c.[id]=w.[conversation_id] WHERE c.[user_id] IS NULL;",
+          "rowsSql": "SELECT TOP (10000) w.[id], w.[conversation_id], w.[user_id], w.[status], w.[started_at], w.[completed_at] FROM [chat_wizards] w JOIN [chat_conversations] c ON c.[id]=w.[conversation_id] WHERE c.[user_id] IS NULL ORDER BY w.[id];",
+          "maxRows": 10000,
+          "checksumColumns": ["id", "conversation_id", "user_id", "status", "started_at", "completed_at"]
+        }
+      ]
+    },
+    {
+      "provider": "mssql",
+      "filename": "0059_drop_scheduled_conversions.sql",
+      "sha256": "4a6d279e4a986cbe3f88f5e9e12dcc7d9839a6ab9bb4e97e0353e46cb881f385",
+      "operations": ["drop-object"],
+      "classification": "destructive-drop-table",
+      "rationale": "Drops all scheduled conversion rows; the down migration recreates structure but cannot recreate records.",
+      "freshInstallExempt": true,
+      "recoveryRequired": true,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "captureBoundary": {
+        "batchIndex": 1,
+        "batchCount": 1,
+        "safeSetup": []
+      },
+      "preState": [
+        {
+          "name": "scheduled-conversions",
+          "countSql": "SELECT COUNT_BIG(*) AS row_count FROM [scheduled_conversions];",
+          "rowsSql": "SELECT TOP (10000) [id], [status], [priority], [scheduled_for], [created_at] FROM [scheduled_conversions] ORDER BY [id];",
+          "maxRows": 10000,
+          "checksumColumns": ["id", "status", "priority", "scheduled_for", "created_at"]
+        }
+      ]
+    },
+    {
+      "provider": "mssql",
+      "filename": "0062_retention_purge_ledger.sql",
+      "sha256": "0eddaa62e9f5313183f12a51e6b617a4b6ae5e730d8f6749653dae78b3a22e2a",
+      "operations": ["delete-from", "update"],
+      "classification": "operational-recomputable-update",
+      "rationale": "Reviewed UPDATE statements reconcile a durable purge ledger from existing completion markers; they do not erase source records and are recomputable.",
+      "freshInstallExempt": true,
+      "recoveryRequired": false,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "preState": [],
+      "nonRecoveryProof": {
+        "kind": "recomputable-operational-update",
+        "verificationTest": "scripts/migration-recovery.test.ts",
+        "reviewedAt": "2026-09-01",
+        "why": "The scanner-visible update normalizes incomplete operational purge state from durable metadata and is covered by manifest/static-gate tests."
+      }
+    },
+    {
+      "provider": "sqlite",
+      "filename": "0001_initial.sql",
+      "sha256": "e2ba2164c6b21da77e428408ffd68595c3febd2e7928289f5431df6851c1b7d1",
+      "operations": ["delete-from"],
+      "classification": "baseline-forward-only",
+      "rationale": "Reviewed SQLite baseline creates an empty schema and does not transform pre-existing application rows.",
+      "freshInstallExempt": true,
+      "recoveryRequired": false,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "preState": [],
+      "nonRecoveryProof": {
+        "kind": "fresh-install-baseline",
+        "verificationTest": "scripts/migration-recovery.test.ts",
+        "reviewedAt": "2026-09-01",
+        "why": "The lexical DELETE signal is a foreign-key action in the hash-pinned empty-schema baseline, not executable row deletion."
+      }
+    },
+    {
+      "provider": "sqlite",
+      "filename": "0008_qvd_rest_kind.sql",
+      "sha256": "8ef6dd8ddd800fd70b25819406ef475db0de8e168c4b29c0b412f64dd0e879e7",
+      "operations": ["drop-object", "alter-table", "delete-from"],
+      "classification": "transactional-lossless-rebuild",
+      "rationale": "Reviewed DROP TABLE operations are inside one SQLite transaction with parent and cascade-child snapshots copied and restored losslessly.",
+      "freshInstallExempt": true,
+      "recoveryRequired": false,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "preState": [],
+      "nonRecoveryProof": {
+        "kind": "transactional-lossless-rebuild",
+        "verificationTest": "scripts/migration-recovery.test.ts",
+        "reviewedAt": "2026-09-01",
+        "why": "SQLite applies the file atomically and the migration snapshots, copies, and restores cascade-vulnerable child rows around each scanner-visible table rebuild."
+      }
+    },
+    {
+      "provider": "sqlite",
+      "filename": "0011_chat_owner_required.sql",
+      "sha256": "6ee7f0871b5f6d199ee9347b10b0c753672376f3589dcab175d284a2e7fe8dfa",
+      "operations": ["delete-from", "update"],
+      "classification": "destructive-delete-cascade",
+      "rationale": "Deletes ownerless conversations and cascades to messages, shares, and wizard state; only backup restore can recover them.",
+      "freshInstallExempt": true,
+      "recoveryRequired": true,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "preState": [
+        {
+          "name": "ownerless-chat-conversations",
+          "countSql": "SELECT COUNT(*) AS row_count FROM chat_conversations c WHERE c.user_id IS NULL;",
+          "rowsSql": "SELECT c.id AS conversation_id, c.created_at, c.updated_at FROM chat_conversations c WHERE c.user_id IS NULL ORDER BY c.id LIMIT 10000;",
+          "maxRows": 10000,
+          "checksumColumns": ["conversation_id", "created_at", "updated_at"]
+        },
+        {
+          "name": "ownerless-chat-messages",
+          "countSql": "SELECT COUNT(*) AS row_count FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id WHERE c.user_id IS NULL;",
+          "rowsSql": "SELECT m.id, m.conversation_id, m.role, m.created_at FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id WHERE c.user_id IS NULL ORDER BY m.id LIMIT 10000;",
+          "maxRows": 10000,
+          "checksumColumns": ["id", "conversation_id", "role", "created_at"]
+        },
+        {
+          "name": "ownerless-chat-shares",
+          "countSql": "SELECT COUNT(*) AS row_count FROM shared_conversations s JOIN chat_conversations c ON c.id=s.conversation_id WHERE c.user_id IS NULL;",
+          "rowsSql": "SELECT s.id, s.conversation_id, s.shared_by, s.expires_at, s.created_at FROM shared_conversations s JOIN chat_conversations c ON c.id=s.conversation_id WHERE c.user_id IS NULL ORDER BY s.id LIMIT 10000;",
+          "maxRows": 10000,
+          "checksumColumns": ["id", "conversation_id", "shared_by", "expires_at", "created_at"]
+        },
+        {
+          "name": "ownerless-chat-wizards",
+          "countSql": "SELECT COUNT(*) AS row_count FROM chat_wizards w JOIN chat_conversations c ON c.id=w.conversation_id WHERE c.user_id IS NULL;",
+          "rowsSql": "SELECT w.id, w.conversation_id, w.user_id, w.status, w.started_at, w.completed_at FROM chat_wizards w JOIN chat_conversations c ON c.id=w.conversation_id WHERE c.user_id IS NULL ORDER BY w.id LIMIT 10000;",
+          "maxRows": 10000,
+          "checksumColumns": ["id", "conversation_id", "user_id", "status", "started_at", "completed_at"]
+        }
+      ]
+    },
+    {
+      "provider": "sqlite",
+      "filename": "0012_drop_scheduled_conversions.sql",
+      "sha256": "81b614874975674f0710c211a66c62b893cbe7f0f45850cfb36ba3582f9b0554",
+      "operations": ["drop-object"],
+      "classification": "destructive-drop-table",
+      "rationale": "Drops all scheduled conversion rows and has no inverse; only backup restore can recover records.",
+      "freshInstallExempt": true,
+      "recoveryRequired": true,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "preState": [
+        {
+          "name": "scheduled-conversions",
+          "countSql": "SELECT COUNT(*) AS row_count FROM scheduled_conversions;",
+          "rowsSql": "SELECT id, status, priority, scheduled_for, created_at FROM scheduled_conversions ORDER BY id LIMIT 10000;",
+          "maxRows": 10000,
+          "checksumColumns": ["id", "status", "priority", "scheduled_for", "created_at"]
+        }
+      ]
+    },
+    {
+      "provider": "sqlite",
+      "filename": "0016_retention_purge_ledger_hardening.sql",
+      "sha256": "b46f4787debc9eabf9202f05bd5a3c788392d3fec32a0bb44c11fca0c797c6d3",
+      "operations": ["alter-table", "update", "delete-from"],
+      "classification": "operational-recomputable-update",
+      "rationale": "Reviewed UPDATE normalizes incomplete operational purge state from durable row metadata; no source records are removed and state is recomputable.",
+      "freshInstallExempt": true,
+      "recoveryRequired": false,
+      "maxBackupAgeHours": 24,
+      "maxRestoreAgeHours": 168,
+      "preState": [],
+      "nonRecoveryProof": {
+        "kind": "recomputable-operational-update",
+        "verificationTest": "scripts/migration-recovery.test.ts",
+        "reviewedAt": "2026-09-01",
+        "why": "The scanner-visible update normalizes incomplete operational purge state from durable metadata and is covered by manifest/static-gate tests."
+      }
+    }
+  ],
+  "schemaDeclarations": [["mssql","0002_validation_rules_source.sql","ad17641e9ac06c4b45ee47eb933cc744061170921e218d4180126bc2305c702d",["alter-table"]],["mssql","0003_audit_actions_validation_suite.sql","cb66a978789571eeb26e0876da998debb9ea800f152d337eb5ef3568fde7d421",["alter-table","drop-object"]],["mssql","0004_audit_actions_visuals_translated.sql","e798d34aabcb6805f9f89887d7161ce2e994ad9608d6c4808e03639c38d2a669",["alter-table","drop-object"]],["mssql","0005_watcher_qvd_registry.sql","55a13d5d83221d621e2efd86815d21bb421f2ddd97b7fc4a7f4b1c21e26cfe36",["delete-from","alter-table","drop-object"]],["mssql","0006_qvd_registry_suggestions.sql","f7df6a42e985b464fc271aeb7f91d3a7d2201622f7481abfda88f187ef9e0a0a",["delete-from"]],["mssql","0007_audit_action_qvd_registry_validated.sql","d43504d621071cbeb37dd77ab4c24e5f6cbb0ffa15e0c7b812bfe6403dc56fc1",["alter-table","drop-object"]],["mssql","0008_qvd_registry_drift_columns.sql","0370b016e8cdc6135f4a9466bd9694408461aed7c3d3c10237ffd9cbbc064903",["alter-table","drop-object"]],["mssql","0009_qvd_registry_probe_history.sql","15dcdfa73a978e0349c1342b348e2de57a798c7bfee846e8aceea2f249117d6d",["delete-from"]],["mssql","0010_ai_dax_suggestions.sql","c0e83fde94945bba9aa6939228ab94a20b930d3109fa59f0cdd8ab85520ef913",["delete-from","alter-table","drop-object"]],["mssql","0011_branding_theme.sql","0d2806ddcabea0cf5c313490b46add48bb6295b4661eda2723dfc7317d0f378f",["alter-table","drop-object"]],["mssql","0012_qvd_registry_rebind_suggestions.sql","2e4efb08fbc0d5a591981ef3dbf3143ae430623d591db47c8a4fa458ec2f96be",["delete-from"]],["mssql","0013_measure_naming.sql","5bbff36884df58711af519dd509e5255a4f90a666bef17e89fb4ecef6a77931a",["alter-table","drop-object"]],["mssql","0014_section_access_rls.sql","0c2f0e05c1076c5a939f6463b9cd050bede13a9cdc7269a18e43a75e089fee09",["alter-table","drop-object"]],["mssql","0015_pbix_postprocess.sql","a0fcb81d7c3acf327810a96c84b56ac2f5bdc7e83f2e7eaac0d9a418be6a74b1",["delete-from","alter-table","drop-object"]],["mssql","0016_visual_fidelity.sql","de5812fdbebbee27fcceac77d693075a8b191e4eed897dde4218de3ac3f78c6c",["delete-from","alter-table","drop-object"]],["mssql","0017_conversion_requeued.sql","e3f2fc0d90363c1ee37322f59c0078c2dd2a0230e987ceb5ae6b1d998fe06ae7",["alter-table","drop-object"]],["mssql","0019_migration_forward_only_audit.sql","13c90cc85542bf52edec1e76560c493caa01677abbc2ec1f6f3053d8f851335e",["alter-table","drop-object"]],["mssql","0020_envelope_metadata.sql","8d86714ecf3d70e292d63947d0fbb23426151de2ce509ef9000011518ce22021",["alter-table","drop-object"]],["mssql","0021_secret_rotated_audit.sql","a9b83c6f3899501a10dde4b823f8061f26654e77a66b826fa443ef2fc6139ea4",["alter-table","drop-object"]],["mssql","0022_ai_outbound_phi_audit.sql","7f5bd4409e86ad816137d74b9f22a3246e667eef8e4cda377ef2b9b432fb0c8b",["alter-table","drop-object"]],["mssql","0024_abac_review_action_and_override.sql","b57b3367b17cc3627428eb69d6e9a4939d111d4a6a486f9dffba1745cee442ee",["alter-table","drop-object"]],["mssql","0025_lineage_outbox.sql","2281bc42911d64b2d7f6251da97a0dec356d00c51b36958b5ddad209e8ef8fde",["delete-from","alter-table","drop-object"]],["mssql","0026_actionbutton_visual_type.sql","c7d5c3a909dfff9e28c1937b84436e51d251d1be8378eca418653d4886c97971",["alter-table","drop-object"]],["mssql","0027_bookmark_navigator_visual_type.sql","fbb03fd009dd84c4f86652795f12ea09db8caa2915aa1f477395fb52f478146b",["alter-table","drop-object"]],["mssql","0028_measured_fidelity.sql","8b6fe33861692901f6364b751b850efb7a66fdae00ea549adbed46777dcb4b10",["delete-from"]],["mssql","0029_measure_fidelity_audit.sql","e02b70a5a2fc63d6a705bf010364756ae1e1fea8f1a4535fda0e839b08210d26",["alter-table","drop-object"]],["mssql","0030_sidecar_fail_closed.sql","4c224ae230ad67f8f816a56852dc566bf98286f78ebdf89f2d536bfaf3d0a531",["alter-table","drop-object"]],["mssql","0031_bucket_encryption_audit.sql","0143e66d7271082cadd67e22370995156e8ddccf5015eb1f09df2ab3f1719f2e",["alter-table","drop-object"]],["mssql","0032_incremental_refresh_defaults_audit.sql","7d04d521e7c3af901513b8f44e6d398723cf1a70e18afb367d319d4c436e15a0",["alter-table","drop-object"]],["mssql","0033_storage_mode_decisions_audit.sql","d4e1eaa40995d51c7d698986d8843ec71b72a2e7d14225db0e3c6053811a966b",["alter-table","drop-object"]],["mssql","0034_arcgis_map_visual_type.sql","82f3e7b13ff98fbd566af74b4f1ba76a66b14c4c97cc110d3b1c0c7c0f2300e0",["alter-table","drop-object"]],["mssql","0035_metering.sql","527305341529c20808f65e167845d17af8fc77d9a2efb315fd27d032b0c3aaee",["alter-table","drop-object"]],["mssql","0036_metering_audit_actions.sql","e0cbba02e091698a252a357839a4f906b51038f00339ced5c0caec5aaa3164db",["alter-table","drop-object"]],["mssql","0037_group_role_mapping_audit.sql","12da789c3835a611d4a9c0ed7070a12d2a15d81f3a6495b2b8e41c38a5ca0da9",["alter-table","drop-object"]],["mssql","0038_admin_created_audit.sql","50e7290508427c3d9c8e81f36e21d8feeaca786e2b517417de2788d771ccef2e",["alter-table","drop-object"]],["mssql","0039_autopilot_audit.sql","bba0093eed000366c51daa86df507801fb0704e63cffaa502d7f5fec1b70a9ea",["alter-table","drop-object"]],["mssql","0040_audit_chain_survives_job_delete.sql","78dcf6d135dd22472044bd71a537e79a6ed8ff48559dded7bdbada34a43ebe28",["alter-table","drop-object"]],["mssql","0041_user_invitations.sql","020d085de90450326830665c9c7202a5bad02301f832076484ef1c0d61b9fee0",["alter-table","drop-object"]],["mssql","0043_governance_audit_actions.sql","eb25d9c66121b8bfcfdae5176f5edca546abd842e9d89b913a82d3280cf833cd",["alter-table","drop-object"]],["mssql","0044_auth_settings_audit_action.sql","48f476491a5673eda487a4bdd2a50ad296d65cd304796fec36c6bae2ae5759f6",["alter-table","drop-object"]],["mssql","0045_retention_purge.sql","8198d3d4abe1ebb19de973fbad9e846e8df43a60c4fa1ee81cf9ce2225177523",["alter-table","drop-object"]],["mssql","0046_demo_data_audit_actions.sql","23ebd97f59ca052dd1ca1bc291f786a9ed1fbe71c16cc8fa53f83326868537f0",["alter-table","drop-object"]],["mssql","0048_fabric_warehouse_kind.sql","b0bbc8d1b47374283c8a500d685b0f1ebd93fc746d38590fd145811497c7e69d",["alter-table","drop-object"]],["mssql","0049_job_qvd_index.sql","3d4d3517e42861f65d04fb40642fd983f317d4d19313e3f63454b3eb990a24cf",["delete-from"]],["mssql","0050_job_qvd_index_fidelity.sql","f3d6dfc2ae9e962e769139e7971e1da3b56d9b417fa5aa29a2130a12ae136a72",["alter-table"]],["mssql","0051_qvd_collision_signals.sql","70d18cbcd8e0511ac69fa347815666a107c937cde68ce442350e69ceb0ae9257",["alter-table"]],["mssql","0052_probe_verification.sql","8ff6994ca05acc180dce7ab52ae8a90ee950fba7b5674decbdc5ef310e15b48e",["alter-table"]],["mssql","0053_qvd_composite_identity.sql","599d45a5bd1c1cdf71105ff07ac00e22651223b9891c30ce25741a99d1bd2774",["alter-table","drop-object"]],["mssql","0054_qvd_inventory_reviews.sql","b98a778491b49f44932eb5d36fd2086fd0b5fd8dddffdc5bdb94ec2353e9df2a",["delete-from"]],["mssql","0055_qvd_rest_kind.sql","ba16551f875b886893c0f047a3d0756548f936dc400fa9293a22ef52446e8071",["alter-table","drop-object"]],["mssql","0056_fabric_movement_items.sql","4d97e0e4c18846557dcc5c4e1a83ef1f612b5389d68e20b4af06b6d6e7719cdb",["delete-from"]],["mssql","0057_movement_phi_acks.sql","b47fea9b277232021c79d5698b71c8084b15f440e601d3da8d3e9a4deff15cbf",["delete-from"]],["mssql","0060_conversion_job_attempt_generation.sql","26ce3e9b4d4141fcf5c16a10bcc187436df2fcbeeb02e48106b30072e6326ef7",["alter-table"]],["mssql","0061_tool_state_revision.sql","604c03a258e132efc75749951c9acb4c8e6792b4e8557d77fad71d392ada3695",["alter-table"]],["sqlite","0002_job_qvd_index.sql","b3dc8d005da8972bb7e211c60076164c17be186ff1e9de96d4692fdb82c0b389",["delete-from"]],["sqlite","0003_job_qvd_index_fidelity.sql","c9858cdd5d90c2c69da29f6071142b68d8fcc62dc804f13d47238535d063d309",["alter-table"]],["sqlite","0004_qvd_collision_signals.sql","90af58466ecb7e7eec8070582638e1274b1367faea80891e1487f44fded32931",["alter-table"]],["sqlite","0005_probe_verification.sql","ff452351a266aae9b0d4625a19c1d925abc08743f544394d434472f6c6ad4a96",["alter-table"]],["sqlite","0006_qvd_composite_identity.sql","72304aee22eeedd949501fefac7752941dd5aed1067fa26094052c70bc50d4cf",["alter-table","drop-object"]],["sqlite","0007_qvd_inventory_reviews.sql","faa2aa226e76f35f105b8daab93d343dfd64ba597d9e98b58091dabd9d067988",["delete-from"]],["sqlite","0009_fabric_movement_items.sql","fdb530bc62fa6f22ab131999471c67a8511ba8cc8aa918c6585bf010afe59304",["delete-from"]],["sqlite","0010_movement_phi_acks.sql","07607a278c74b53bd6918a092c0374921626bea4cb16c538d32cd0690bfe4d7f",["delete-from"]],["sqlite","0013_conversion_job_attempt_generation.sql","6268c71f377b14c7c45efef02616b9326ec0a177b20b451263d9fb6858bfa74a",["alter-table"]],["sqlite","0014_tool_state_revision.sql","fc283c08c63753bbdfd19b0b87d73a98558728fc8b9e97da15f3c1501a844b8d",["alter-table"]],["sqlite","0015_retention_purge_ledger.sql","14431bde79376b02470b90340c04564de7b44b4b2b7b58416caf5eeb0ea3b377",["delete-from"]],["sqlite","0017_retention_purge_conversion_guard.sql","ff780f9c9cddaae674fb64990687d73fa0fec0052c914029e45f247c5dfebfab",["update"]]],
+  "schemaDeclarationProof": {
+    "kind": "reviewed-schema-declaration",
+    "verificationTest": "scripts/migration-recovery.test.ts",
+    "reviewedAt": "2026-09-01",
+    "rationale": "Each exact provider, filename, SHA-256, and lexical operation set above was reviewed as schema declaration behavior rather than destructive row mutation.",
+    "why": "The fail-closed lexer intentionally flags foreign-key and trigger event keywords, every ALTER TABLE, and every DROP. The pinned entries cover additive schema changes, constraint or index replacement, and declaration-only trigger events."
+  }
+}

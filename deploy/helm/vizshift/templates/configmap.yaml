@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "vizshift.configMapName" . }}
+  labels: {{- include "vizshift.labels" . | nindent 4 }}
+data:
+{{- range $k, $v := .Values.config }}
+  {{ $k }}: {{ $v | quote }}
+{{- end }}
+  # Task #130 — browser-direct upload mode + SSE-KMS key id. Templated
+  # from .Values.upload (separate from .Values.config so the schema
+  # documents the choice explicitly). Empty strings are tolerated by
+  # the storage-adapter factory outside production; the production
+  # boot guard rejects unset/unknown values when STORAGE_DRIVER=s3.
+  UPLOAD_MODE: {{ .Values.upload.mode | default "" | quote }}
+  S3_SSE_KMS_KEY_ID: {{ .Values.upload.s3SseKmsKeyId | default "" | quote }}
+  DEPLOYMENT_PROFILE: {{ .Values.deployment.profile | quote }}
+  DEPLOYMENT_WEB_REPLICAS: {{ ternary (int .Values.web.hpa.maxReplicas) (int .Values.web.replicaCount) .Values.web.hpa.enabled | quote }}
+  DEPLOYMENT_WORKER_REPLICAS: {{ ternary (int .Values.worker.hpa.maxReplicas) (int .Values.worker.replicaCount) .Values.worker.hpa.enabled | quote }}
+  STORAGE_PERSISTENCE_ENABLED: {{ .Values.persistence.enabled | toString | quote }}
+  STORAGE_PERSISTENCE_SHARED: {{ eq .Values.persistence.accessMode "ReadWriteMany" | toString | quote }}
+  LOCAL_STORAGE_DIR: {{ .Values.persistence.mountPath | quote }}
+  LOCAL_STORAGE_RISK_ACKNOWLEDGEMENT: {{ .Values.persistence.localStorageRiskAcknowledgement | default "" | quote }}
+  RELEASE_IMAGE_DIGEST: {{ .Values.image.digest | default "" | quote }}

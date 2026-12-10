@@ -1,0 +1,20 @@
+# Enterprise tier — ~1000 active analysts, single-region with HA DB
+# (Always-On AG synchronous + async secondary, log shipping to DR region).
+# Sized for a full enterprise rollout footprint.
+web:
+  replicaCount: 4
+  hpa:
+    minReplicas: 4
+    maxReplicas: 16
+  resources:
+    requests: { cpu: "1",    memory: "2Gi" }
+    limits:   { cpu: "4",    memory: "8Gi" }
+worker:
+  replicaCount: 12
+  hpa:
+    minReplicas: 12
+    maxReplicas: 48
+    targetQueueDepthPerReplica: 6
+  resources:
+    requests: { cpu: "2",    memory: "4Gi" }
+    limits:   { cpu: "6",    memory: "12Gi" }

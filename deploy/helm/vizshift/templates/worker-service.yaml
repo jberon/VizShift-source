@@ -1,0 +1,21 @@
+{{- if .Values.worker.enabled -}}
+# Headless Service — the only consumer is the ServiceMonitor / Prometheus
+# Adapter that scrapes per-pod /metrics for the queue-depth HPA.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "vizshift.fullname" . }}-worker
+  labels:
+    {{- include "vizshift.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  clusterIP: None
+  ports:
+    - name: metrics
+      port: 5000
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- include "vizshift.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+{{- end }}

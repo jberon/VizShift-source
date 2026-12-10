@@ -1,0 +1,26 @@
+[Unit]
+Description=VizShift nightly backup (pg_dump + storage rsync)
+Documentation=file:///opt/vizshift/docs/backup-restore.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+# Override these via /etc/vizshift/backup.env or by editing this file.
+EnvironmentFile=-/etc/vizshift/backup.env
+ExecStart=/opt/vizshift/scripts/backup-db.sh
+# Don't kill the script for taking a while — large dumps can run >30 min.
+TimeoutStartSec=2h
+# Capture stdout/stderr in the journal so `journalctl -u vizshift-backup` works.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=vizshift-backup
+# Hardening (best-effort; backup needs broad FS access by nature)
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/backups /var/log /var/lib/docker
+
+[Install]
+WantedBy=multi-user.target

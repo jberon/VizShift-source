@@ -1,0 +1,12 @@
+{
+  "trees": ["dist"],
+  "sqlDirectories": ["migrations/sqlite", "migrations/mssql"],
+  "files": [
+    "package.json",
+    "package-lock.json",
+    "MIGRATIONS_POLICY.md",
+    "migrations/recovery-requirements.json",
+    "scripts/migration-recovery.test.ts"
+  ],
+  "syntheticInputs": "server/demo/sampleQlikApps.ts is compiled into dist/index.cjs; no live data directory is copied"
+}

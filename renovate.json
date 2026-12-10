@@ -1,0 +1,41 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "labels": ["dependencies", "security"],
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": ["security", "renovate-vulnerability"],
+    "addLabels": ["priority/high"]
+  },
+  "osvVulnerabilityAlerts": true,
+  "packageRules": [
+    {
+      "description": "Security-only PRs (operator-handoff §4.5, project task #87, Task #160). Day-to-day version bumps are intentionally disabled — vulnerabilityAlerts bypasses this rule and still raises PRs for CVEs.",
+      "matchDatasources": ["*"],
+      "enabled": false
+    },
+    {
+      "description": "Group npm-ecosystem security PRs into one PR per CVE batch so reviewers see all affected packages together.",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["dependencies", "devDependencies", "optionalDependencies"],
+      "groupName": "npm security updates",
+      "groupSlug": "npm-security"
+    },
+    {
+      "description": "Group Docker base-image security PRs (Dockerfile + docker-compose.yml).",
+      "matchManagers": ["dockerfile", "docker-compose"],
+      "groupName": "docker security updates",
+      "groupSlug": "docker-security"
+    },
+    {
+      "description": "Group GitHub Actions security PRs.",
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions security updates",
+      "groupSlug": "gha-security"
+    }
+  ],
+  "prHourlyLimit": 4,
+  "prConcurrentLimit": 10,
+  "schedule": ["before 6am on monday"],
+  "timezone": "America/New_York"
+}

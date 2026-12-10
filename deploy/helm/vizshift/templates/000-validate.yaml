@@ -1,0 +1,45 @@
+{{- $profile := .Values.deployment.profile | default "" -}}
+{{- if not (has $profile (list "development" "production")) -}}
+{{- fail "deployment.profile must be explicitly selected as development or production (use values-development.yaml or values-prod-ha.yaml)" -}}
+{{- end -}}
+{{- $driver := .Values.config.STORAGE_DRIVER | default "" -}}
+{{- if not (has $driver (list "local" "s3")) -}}
+{{- fail "config.STORAGE_DRIVER must be one of: local, s3" -}}
+{{- end -}}
+{{- if and .Values.externalSecrets.enabled .Values.secret.create -}}
+{{- fail "externalSecrets.enabled and secret.create are mutually exclusive" -}}
+{{- end -}}
+{{- if eq $profile "development" -}}
+  {{- if or .Values.externalSecrets.enabled (not .Values.secret.create) -}}
+  {{- fail "development requires externalSecrets.enabled=false and secret.create=true" -}}
+  {{- end -}}
+{{- end -}}
+{{- if eq $profile "production" -}}
+  {{- if or (not .Values.externalSecrets.enabled) .Values.secret.create -}}
+  {{- fail "production requires externalSecrets.enabled=true and forbids chart-managed Secrets" -}}
+  {{- end -}}
+  {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" (.Values.image.digest | default "")) -}}
+  {{- fail "production requires immutable image.digest in sha256:<64 lowercase hex> form; mutable tag-only images are forbidden" -}}
+  {{- end -}}
+  {{- if eq $driver "s3" -}}
+    {{- if empty (.Values.config.S3_BUCKET | default "") -}}
+    {{- fail "production S3 storage requires config.S3_BUCKET" -}}
+    {{- end -}}
+    {{- if not (has (.Values.upload.mode | default "") (list "server_mediated" "presigned_put_with_sse_kms")) -}}
+    {{- fail "production S3 storage requires upload.mode=server_mediated or presigned_put_with_sse_kms" -}}
+    {{- end -}}
+    {{- if and (eq .Values.upload.mode "presigned_put_with_sse_kms") (empty (.Values.upload.s3SseKmsKeyId | default "")) -}}
+    {{- fail "presigned_put_with_sse_kms requires upload.s3SseKmsKeyId" -}}
+    {{- end -}}
+  {{- else if eq $driver "local" -}}
+    {{- if not .Values.persistence.enabled -}}
+    {{- fail "production local storage requires persistence.enabled=true" -}}
+    {{- end -}}
+    {{- if ne .Values.persistence.accessMode "ReadWriteMany" -}}
+    {{- fail "production local storage requires persistence.accessMode=ReadWriteMany because web and worker are independently scheduled pods" -}}
+    {{- end -}}
+    {{- if ne (.Values.persistence.localStorageRiskAcknowledgement | default "") "I understand local storage requires a shared RWX volume and accept the operational risk." -}}
+    {{- fail "production local storage requires the exact localStorageRiskAcknowledgement" -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}

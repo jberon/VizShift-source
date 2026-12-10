@@ -1,0 +1,41 @@
+[Unit]
+Description=VizShift KEK rotation — provisions next-version KEK and re-wraps every active DEK
+Documentation=file:///opt/vizshift/docs/encryption.md
+Wants=network-online.target
+After=network-online.target
+
+# Operator install:
+#   sudo cp deploy/systemd/vizshift-kek-rotation.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now vizshift-kek-rotation.timer
+# This unit is the automation half of operator-handoff §3 "Every 90
+# days" (project task #90). The timer fires quarterly; the operator
+# is still responsible for provisioning the new KEK version in the
+# HSM (Azure Key Vault rotation, Thales CipherTrust key version) BEFORE
+# the timer fires — see docs/encryption.md §"KEK rotation (90-day
+# cadence)" for the full runbook.
+
+[Service]
+Type=oneshot
+User=vizshift
+Group=vizshift
+EnvironmentFile=-/etc/vizshift/encryption.env
+# encryption.env should set KEK_PROVIDER plus the HSM-specific vars
+# (AZURE_KEY_VAULT_URL + AZURE_KEY_NAME, or THALES_* equivalents).
+# rotate-kek.ts re-wraps every conversion_jobs.envelope_key with the
+# CURRENT KEK version, then emits an audit row (`kek_rotation_started`
+# + `kek_rotation_completed`). Old KEK versions stay readable for the
+# 90-day break-glass window per docs/encryption.md.
+ExecStart=/opt/vizshift/node_modules/.bin/tsx /opt/vizshift/scripts/rotate-kek.ts
+TimeoutStartSec=4h
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=vizshift-kek-rotation
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/log/vizshift
+
+[Install]
+WantedBy=multi-user.target

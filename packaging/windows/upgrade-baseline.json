@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "baseline": {
+    "version": "0.0.0-unconfigured",
+    "revision": "",
+    "sha256": "",
+    "sizeBytes": 0,
+    "fileName": "",
+    "nodeVersion": ""
+  },
+  "provenance": {
+    "repository": "",
+    "runId": "",
+    "runUrl": "",
+    "workflowCommit": "",
+    "sourceKind": "unconfigured",
+    "sourceArchiveSha256": "",
+    "artifactId": "",
+    "artifactSha256": "",
+    "verifiedAt": ""
+  },
+  "archive": {
+    "kind": "unconfigured",
+    "repository": "",
+    "commit": "",
+    "tree": "",
+    "retentionRef": "",
+    "manifestPath": "",
+    "manifestSha256": "",
+    "parts": []
+  }
+}

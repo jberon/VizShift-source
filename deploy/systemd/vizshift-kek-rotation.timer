@@ -1,0 +1,17 @@
+[Unit]
+Description=Run VizShift KEK rotation quarterly (~90-day cadence)
+Documentation=file:///opt/vizshift/docs/encryption.md
+
+[Timer]
+# Quarterly at 03:30 UTC on the 1st of Jan / Apr / Jul / Oct — outside
+# the nightly 02:30 UTC backup window and the 04:15 UTC restore-drill
+# window so a long-running rewrite cannot collide with either. Pick a
+# different month set if your change window is different; the cadence
+# (every ~90 days) is what matters for the operator-handoff §3 commitment.
+OnCalendar=*-01,04,07,10-01 03:30:00 UTC
+Persistent=true
+RandomizedDelaySec=30m
+Unit=vizshift-kek-rotation.service
+
+[Install]
+WantedBy=timers.target

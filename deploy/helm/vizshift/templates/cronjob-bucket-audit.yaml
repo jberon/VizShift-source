@@ -1,0 +1,88 @@
+{{- if .Values.bucketAudit.enabled }}
+{{- /*
+Task #130 — periodic auditor that scans the storage bucket for objects
+that are neither envelope-wrapped nor SSE-KMS encrypted, writes the
+vizshift_bucket_unencrypted_objects gauge as a Prometheus textfile,
+and appends a tamper-evident `bucket_encryption_audit` row.
+
+Requires:
+  - bucketAudit.enabled = true
+  - bucketAudit.schedule (cron expression, default hourly)
+  - bucketAudit.image (override .image.* if you ship a different image)
+  - bucketAudit.textfileVolume — hostPath or PVC that node_exporter
+    textfile-collector also mounts (so the gauge is exposed). Defaults
+    to a hostPath mount to keep the chart minimal; production should
+    swap to a shared PVC.
+
+The job uses the same Secret as the web tier so it reuses the existing
+S3 + MSSQL credentials with no extra rotation surface. It does NOT
+need a service account that can mutate the cluster — it only writes
+the textfile + the audit row.
+*/}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "vizshift.fullname" . }}-bucket-audit
+  labels: {{- include "vizshift.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bucket-audit
+spec:
+  schedule: {{ .Values.bucketAudit.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: {{- include "vizshift.labels" . | nindent 12 }}
+            app.kubernetes.io/component: bucket-audit
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "vizshift.serviceAccountName" . }}
+          {{- with .Values.global.imagePullSecrets }}
+          imagePullSecrets: {{ toYaml . | nindent 10 }}
+          {{- end }}
+          containers:
+            - name: bucket-audit
+              image: {{ include "vizshift.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command:
+                - "node"
+                - "--enable-source-maps"
+                - "/app/dist/scripts/audit-bucket-encryption.cjs"
+              envFrom:
+                - configMapRef:
+                    name: {{ include "vizshift.configMapName" . }}
+                {{- if or .Values.externalSecrets.enabled .Values.secret.create }}
+                - secretRef:
+                    name: {{ include "vizshift.secretName" . }}
+                {{- end }}
+              env:
+                - name: TEXTFILE_DIR
+                  value: "/textfile"
+              resources:
+                requests: { cpu: "100m", memory: "256Mi" }
+                limits:   { cpu: "500m", memory: "512Mi" }
+              volumeMounts:
+                - name: textfile
+                  mountPath: /textfile
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1001
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+          volumes:
+            - name: textfile
+              {{- if .Values.bucketAudit.textfileVolume.persistentVolumeClaim }}
+              persistentVolumeClaim:
+                claimName: {{ .Values.bucketAudit.textfileVolume.persistentVolumeClaim }}
+              {{- else }}
+              hostPath:
+                path: {{ .Values.bucketAudit.textfileVolume.hostPath | default "/var/lib/node_exporter/textfile_collector" }}
+                type: DirectoryOrCreate
+              {{- end }}
+{{- end }}

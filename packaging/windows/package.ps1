@@ -1,0 +1,140 @@
+param([string]$Output = "releases/windows")
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+if ($env:OS -ne "Windows_NT" -or -not [Environment]::Is64BitProcess) {
+  throw "Packaging requires Windows x64 PowerShell 5.1 or later. Nothing has been published."
+}
+function Write-Utf8([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false)) }
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$root = (Resolve-Path "$PSScriptRoot/../..").Path
+Set-Location $root
+# Revision provenance is meaningful only for the exact committed source tree.
+# Normal gitignored build/dependency/release outputs do not dirty this check.
+$sourceStatus = @(& git status --porcelain=v1 --untracked-files=all)
+if ($LASTEXITCODE -ne 0) { throw "Cannot verify source provenance: git status failed. Build from a clean git checkout." }
+if ($sourceStatus.Count -ne 0) {
+  throw "Refusing to package a dirty or untracked source checkout. Commit the intended source changes, or revert/remove unintended files, then retry. No build or output work has started."
+}
+if (Get-ChildItem $root -Force -File -Filter ".env*" | Where-Object { $_.Name -notmatch '\.example$' }) {
+  throw "Build checkout contains .env configuration. Use a clean checkout; do not bake instance configuration into client assets."
+}
+$pin = Get-Content "$PSScriptRoot/runtime.json" -Raw | ConvertFrom-Json
+$version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+$revision = (& git rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') { throw "A git revision is required." }
+if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Invalid release version" }
+$out = [IO.Path]::GetFullPath((Join-Path $root $Output))
+New-Item $out -ItemType Directory -Force | Out-Null
+# An interrupted rebuild must not leave an earlier security pass behind.
+if (Test-Path (Join-Path $out "security-audit.json")) { Remove-Item (Join-Path $out "security-audit.json") -Force }
+if (Test-Path (Join-Path $out "dependency-inventory.json")) { Remove-Item (Join-Path $out "dependency-inventory.json") -Force }
+$stage = Join-Path $out "stage"
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+$app = Join-Path $stage "app"
+New-Item $app -ItemType Directory -Force | Out-Null
+New-Item "$stage/runtime" -ItemType Directory | Out-Null
+$download = Join-Path $out $pin.archive
+# Both the pinned digest and the official HTTPS digest must match.
+$sums = (Invoke-WebRequest ($pin.source + "SHASUMS256.txt") -UseBasicParsing).Content
+if ($sums -notmatch ("(?m)^" + $pin.sha256 + "\s+" + [regex]::Escape($pin.archive) + "\s*$")) {
+  throw "Official Node checksum no longer agrees with the reviewed pin."
+}
+Invoke-WebRequest ($pin.source + $pin.archive) -OutFile $download -UseBasicParsing
+if ((Get-FileHash $download -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pin.sha256) { throw "Node archive checksum mismatch" }
+$nodeExtract = Join-Path $out "node-extract"
+if (Test-Path $nodeExtract) { Remove-Item $nodeExtract -Recurse -Force }
+Expand-Archive $download $nodeExtract
+$nodeHome = Join-Path $nodeExtract "node-v$($pin.version)-win-x64"
+$node = Join-Path $nodeHome "node.exe"
+$env:PATH = "$nodeHome;$env:PATH"
+if ((& $node -p "process.version") -ne "v$($pin.version)") { throw "Node version mismatch" }
+Copy-Item "$nodeHome/node.exe" "$stage/runtime/node.exe"
+Copy-Item "$nodeHome/LICENSE" "$stage/runtime/LICENSE"
+Copy-Item "$PSScriptRoot/import-workspace.cjs" "$app/import-workspace.cjs"
+function Run-Node([string[]]$Arguments) {
+  & $node @Arguments
+  if ($LASTEXITCODE -ne 0) { throw "Node command failed: $Arguments" }
+}
+function Run-Audit([string]$Scope, [string[]]$Flags) {
+  # Start-Process preserves raw JSON even when npm exits nonzero (findings or
+  # registry errors). No environment-dependent implicit omit and no override.
+  $report = Join-Path $out "audit-$Scope.json"
+  $stderr = Join-Path $out "audit-$Scope.stderr.txt"
+  $npm = Join-Path $nodeHome "node_modules/npm/bin/npm-cli.js"
+  $arguments = @("`"$npm`"", "audit", "--json", "--audit=true") + $Flags
+  $process = Start-Process -FilePath $node -ArgumentList $arguments -WorkingDirectory (Get-Location).Path -NoNewWindow -Wait -PassThru -RedirectStandardOutput $report -RedirectStandardError $stderr
+  return $process.ExitCode
+}
+# No repository lifecycle (prebuild/prestart) or arbitrary dependency install scripts.
+Run-Node @("$PSScriptRoot/portable-lockfile.mjs")
+Run-Node @("$nodeHome/node_modules/npm/bin/npm-cli.js", "ci", "--include=dev", "--include=optional", "--include=peer", "--ignore-scripts")
+$fullAuditExit = Run-Audit "full" @("--include=dev", "--include=optional", "--include=peer")
+Run-Node @("node_modules/esbuild/install.js")
+Run-Node @("node_modules/tsx/dist/cli.mjs", "script/build.ts")
+
+# Explicit runtime asset allowlist. Synthetic demo QVF inputs are generated by
+# server/demo/sampleQlikApps.ts, compiled into dist, not copied from live uploads.
+# Both migration providers and the proof source are needed by the recovery manifest.
+$assets = Get-Content "$PSScriptRoot/assets.json" -Raw | ConvertFrom-Json
+foreach ($tree in $assets.trees) {
+  if ($tree -ne "dist") { throw "Unreviewed runtime tree: $tree" }
+  Copy-Item $tree (Join-Path $app $tree) -Recurse
+}
+foreach ($file in $assets.files) {
+  $dest = Join-Path $app $file
+  New-Item (Split-Path $dest) -ItemType Directory -Force | Out-Null
+  Copy-Item $file $dest
+}
+foreach ($directory in $assets.sqlDirectories) {
+  New-Item "$app/$directory" -ItemType Directory -Force | Out-Null
+  Get-ChildItem $directory -File -Filter "*.sql" | Copy-Item -Destination "$app/$directory"
+}
+Push-Location $app
+try {
+  Run-Node @("$nodeHome/node_modules/npm/bin/npm-cli.js", "ci", "--omit=dev", "--include=optional", "--include=peer", "--ignore-scripts")
+  $productionAuditExit = Run-Audit "production" @("--omit=dev", "--include=optional", "--include=peer")
+  # Only better-sqlite3's reviewed native installer is enabled. It selects the
+  # Windows x64 / bundled Node ABI prebuild; fallback compilation needs VS tools.
+  Run-Node @("$nodeHome/node_modules/npm/bin/npm-cli.js", "rebuild", "better-sqlite3", "--foreground-scripts")
+  Run-Node @("-e", "const D=require('better-sqlite3');const d=new D(':memory:');if(d.prepare('select 42 as n').get().n!==42)process.exit(1);console.log(JSON.stringify({node:process.version,abi:process.versions.modules,platform:process.platform,arch:process.arch,sqlite:d.prepare('select sqlite_version() as version').get()}));d.close()")
+} finally { Pop-Location }
+Run-Node @("$PSScriptRoot/security-audit.mjs", "create", $app, $out, $revision, "v$($pin.version)", "$fullAuditExit", "$productionAuditExit")
+Write-Utf8 "$app/release.json" (@{ version=$version; revision=$revision } | ConvertTo-Json)
+$compiler = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if (-not (Test-Path $compiler)) { throw "Windows .NET Framework compiler is unavailable." }
+# Legacy csc mis-resolves mixed-separator source paths. Pass native, absolute
+# paths instead of relying on the slash handling used by PowerShell and Node.
+$launcherSource = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "Launcher.cs")).Path
+$launcherOutput = Join-Path $stage "VizShift.exe"
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$launcherOutput" $launcherSource
+if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed" }
+# Fail closed on accidental application state, credentials or reparse points.
+$bad = Get-ChildItem $stage -Recurse -Force | Where-Object {
+  ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+  $_.Name -match '^\.env($|\.)|^\.agents$|^\.data$|\.sqlite(?:3)?(?:-wal|-shm)?$|\.db(?:-wal|-shm)?$'
+}
+if ($bad) { throw "Unsafe package entries: $($bad.FullName -join ', ')" }
+$name = "vizshift-$version-$($revision.Substring(0,12))-win32-x64.zip"
+$zip = Join-Path $out $name
+Compress-Archive "$stage/*" $zip -Force
+$sourceKind = if (Test-Path "$root/SOURCE-SNAPSHOT-PROVENANCE.json") { "allowlisted-current-workspace-snapshot" } else { "git-checkout" }
+$sourceHash = if ($sourceKind -eq "allowlisted-current-workspace-snapshot") { $env:VIZSHIFT_SOURCE_ARCHIVE_SHA256 } else { $null }
+if ($sourceKind -eq "allowlisted-current-workspace-snapshot" -and $sourceHash -notmatch '^[a-f0-9]{64}$') {
+  throw "Snapshot builds require the workflow-verified source archive SHA-256."
+}
+$provenance = if ($env:GITHUB_ACTIONS -eq "true") {
+  @{
+    sourceKind=$sourceKind;repository=$env:GITHUB_REPOSITORY;runId=$env:GITHUB_RUN_ID
+    runAttempt=[int]$env:GITHUB_RUN_ATTEMPT;workflowCommit=$env:GITHUB_SHA;sourceArchiveSha256=$sourceHash
+  }
+} else { $null }
+$manifest = @{
+  schemaVersion=2; platform="win32"; arch="x64"; version=$version; revision=$revision
+  nodeVersion=$pin.version; fileName=$name
+  sha256=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+  sizeBytes=(Get-Item $zip).Length; signed=$false
+  provenance=$provenance
+  verification=@{status="not_run";platform="win32";completedAt=$null;checks=@();upgrade=$null}
+}
+Write-Utf8 "$out/manifest.json" ($manifest | ConvertTo-Json -Depth 5)
+Write-Host "Built $zip. Verification is NOT RUN; do not distribute as verified."

@@ -1,0 +1,15 @@
+[Unit]
+Description=Run VizShift nightly backup at 02:30 UTC
+Documentation=file:///opt/vizshift/docs/backup-restore.md
+
+[Timer]
+# Daily at 02:30 UTC. Adjust per your maintenance window.
+OnCalendar=*-*-* 02:30:00 UTC
+# If the host was off when the timer fired, run on next boot.
+Persistent=true
+# Add up to 10 minutes of jitter so multi-host fleets don't stampede the DB.
+RandomizedDelaySec=10m
+Unit=vizshift-backup.service
+
+[Install]
+WantedBy=timers.target

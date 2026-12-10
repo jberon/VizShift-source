@@ -1,0 +1,33 @@
+# Example Prometheus configuration for scraping VizShift.
+# Copy into your Prometheus install and adjust hostnames + the rule_files path.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    monitor: 'vizshift-prom'
+
+rule_files:
+  - /etc/prometheus/rules/vizshift-alerts.yml   # see deploy/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager.<your-domain>:9093']
+
+scrape_configs:
+  - job_name: vizshift
+    metrics_path: /metrics
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    static_configs:
+      - targets:
+          # Web tier
+          - 'vizshift-app-1.<your-domain>:5000'
+          # Worker tier (if external mode). Add/remove as you scale.
+          - 'vizshift-worker-1.<your-domain>:5000'
+          - 'vizshift-worker-2.<your-domain>:5000'
+          - 'vizshift-worker-3.<your-domain>:5000'
+        labels:
+          env: prod
+          tenant: example

@@ -1,0 +1,24 @@
+[Unit]
+Description=VizShift DR restore drill — restores latest .bak to a temp DB and verifies the audit hash chain
+Documentation=file:///opt/vizshift/docs/backup-restore.md
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=-/etc/vizshift/backup.env
+# MSSQL_CONNECTION_STRING must be a SQL Server admin connection with
+# CREATE DATABASE / DROP DATABASE privilege so the drill can spin up a
+# temporary database. Never point this at the production DB without
+# confirming temp-DB create+drop is acceptable on that instance — the
+# drill creates vizshift_drill_<ts>_<rand> and drops it at the end.
+ExecStart=/opt/vizshift/node_modules/.bin/tsx /opt/vizshift/scripts/restore-drill.ts
+TimeoutStartSec=2h
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=vizshift-restore-drill
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

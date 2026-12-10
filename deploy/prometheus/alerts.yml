@@ -1,0 +1,250 @@
+# VizShift — Prometheus alert rules
+#
+# Drop this file into your Prometheus rules directory and reference it from
+# prometheus.yml under `rule_files:`. Tune the thresholds (especially the
+# `for:` durations) to match your on-call tolerance.
+
+groups:
+  - name: vizshift.availability
+    rules:
+      - alert: VizShiftAppDown
+        expr: up{job="vizshift"} == 0
+        for: 2m
+        labels:
+          severity: page
+          service: vizshift
+        annotations:
+          summary: "VizShift instance {{ $labels.instance }} is down"
+          runbook: "docs/troubleshooting.md#app-container-wont-start"
+
+      - alert: VizShiftNoActiveWorkers
+        # No worker holding a lease while there's pending work — the queue is
+        # frozen even if the web tier is up.
+        expr: vizshift_workers_active == 0 and vizshift_jobs_pending > 0
+        for: 5m
+        labels:
+          severity: page
+          service: vizshift
+        annotations:
+          summary: "VizShift has pending jobs but no active workers"
+          runbook: "docs/troubleshooting.md#conversions-stuck-in-pending"
+
+  - name: vizshift.health
+    rules:
+      - alert: VizShiftStalledJobs
+        expr: vizshift_jobs_stalled > 0
+        for: 10m
+        labels:
+          severity: warn
+          service: vizshift
+        annotations:
+          summary: "{{ $value }} VizShift jobs stalled past STALE_MS"
+          runbook: "docs/troubleshooting.md#worker-pool-keeps-reaping-cluster-instability"
+
+      - alert: VizShiftHighFailureRate
+        # Terminal failures > 20% of completions over 15m. Calibrate by
+        # multiplying the divisor (here: 5x failures vs completions).
+        expr: |
+          rate(vizshift_jobs_failed_terminal_total[15m])
+            > 5 * rate(vizshift_jobs_completed_total[15m])
+        for: 15m
+        labels:
+          severity: warn
+          service: vizshift
+        annotations:
+          summary: "VizShift terminal failure rate elevated"
+          description: "Failures are >20% of completions over the last 15 min."
+          runbook: "docs/troubleshooting.md#a-specific-job-is-stuck-or-terminally-failed"
+
+      - alert: VizShiftQueueBacklog
+        expr: vizshift_jobs_pending > 1000
+        for: 30m
+        labels:
+          severity: warn
+          service: vizshift
+        annotations:
+          summary: "VizShift backlog: {{ $value }} pending jobs"
+          runbook: "docs/operations.md#scaling-out"
+
+      - alert: VizShiftReaperBurst
+        # Spike in terminal-fails attributed to the reaper (worker crashes
+        # or exhausted retries) — usually means worker instability.
+        expr: increase(vizshift_jobs_reaped_failed_total[10m]) > 10
+        for: 0m
+        labels:
+          severity: warn
+          service: vizshift
+        annotations:
+          summary: "VizShift reaper terminal-failed {{ $value }} jobs in 10m"
+          runbook: "docs/troubleshooting.md#worker-pool-keeps-reaping-cluster-instability"
+
+  - name: vizshift.governance
+    rules:
+      - alert: VizShiftAdminForceFail
+        # Informational: admin used the force-fail action. Always paper-trail.
+        expr: increase(vizshift_jobs_force_failed_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: info
+          service: vizshift
+        annotations:
+          summary: "An admin force-failed {{ $value }} VizShift job(s)"
+          description: "Check the audit log for the responsible admin and reason."
+
+  # Task #79 — Windows sidecar liveness. Two-tier: warn on a stale
+  # queue (30 min since last claim with work waiting); page when the
+  # backlog is older than 2 hours.
+  - name: vizshift.sidecars
+    rules:
+      # Stale = either the most recent claim is too old OR the
+      # oldest pending row has been waiting too long. The second
+      # branch catches "sidecar has never claimed anything because
+      # token is wrong / service never started" — without it a
+      # never-claimed sidecar with a backed-up queue is silently
+      # invisible (last_claim_age_seconds is -1).
+      - alert: VizShiftPostprocessQueueStale
+        expr: |
+          vizshift_pbix_postprocess_enabled == 1
+          and vizshift_pbix_postprocess_queue_depth > 0
+          and (
+            vizshift_pbix_postprocess_last_claim_age_seconds > 1800
+            or vizshift_pbix_postprocess_oldest_pending_age_seconds > 1800
+          )
+        for: 5m
+        labels:
+          severity: warn
+          service: vizshift
+        annotations:
+          summary: "PBIX postprocess sidecar queue stale (>30m)"
+          runbook: "docs/postprocess-sidecar.md#queue-grows-unboundedly-during-sidecar-outage"
+
+      - alert: VizShiftPostprocessQueueDown
+        expr: |
+          vizshift_pbix_postprocess_enabled == 1
+          and vizshift_pbix_postprocess_queue_depth > 0
+          and (
+            vizshift_pbix_postprocess_last_claim_age_seconds > 7200
+            or vizshift_pbix_postprocess_oldest_pending_age_seconds > 7200
+          )
+        for: 5m
+        labels:
+          severity: page
+          service: vizshift
+        annotations:
+          summary: "PBIX postprocess sidecar appears down (>2h backlog)"
+          runbook: "docs/postprocess-sidecar.md#sidecar-host-rebuild"
+
+      - alert: VizShiftVisualFidelityQueueStale
+        expr: |
+          vizshift_visual_fidelity_enabled == 1
+          and vizshift_visual_fidelity_queue_depth > 0
+          and (
+            vizshift_visual_fidelity_last_claim_age_seconds > 1800
+            or vizshift_visual_fidelity_oldest_pending_age_seconds > 1800
+          )
+        for: 5m
+        labels:
+          severity: warn
+          service: vizshift
+        annotations:
+          summary: "Visual-fidelity sidecar queue stale (>30m)"
+          runbook: "docs/visual-fidelity-sidecar.md#queue-cleanup"
+
+      # Task #129 — fleet DOWN alert (5 min). Pages on the same
+      # predicate the worker uses to decide whether to mark
+      # conversions `completed_unverified` instead of `completed`.
+      # Tighter than the existing `QueueDown` alert (which requires
+      # a 2h backlog AND `queue_depth > 0`); fires on the gauge
+      # alone so a fleet that goes down BEFORE work starts piling up
+      # still pages on-call.
+      - alert: VizShiftPostprocessFleetDown
+        expr: vizshift_pbix_postprocess_fleet_down == 1
+        for: 5m
+        labels:
+          severity: page
+          service: vizshift
+        annotations:
+          summary: "PBIX postprocess sidecar fleet DOWN — conversions are being marked completed_unverified"
+          description: "All enabled PBIX postprocess sidecars have been quiet for >5m. While this persists, the worker stamps new conversions `completed_unverified` (fail-closed mode)."
+          runbook: "docs/postprocess-sidecar.md#fail-closed-mode"
+
+      - alert: VizShiftVisualFidelityFleetDown
+        expr: vizshift_visual_fidelity_fleet_down == 1
+        for: 5m
+        labels:
+          severity: page
+          service: vizshift
+        annotations:
+          summary: "Visual-fidelity sidecar fleet DOWN — conversions are being marked completed_unverified"
+          description: "All enabled visual-fidelity sidecars have been quiet for >5m. While this persists, the worker stamps new conversions `completed_unverified` (fail-closed mode)."
+          runbook: "docs/visual-fidelity-sidecar.md#fail-closed-mode"
+
+      # Task #130 — bucket-encryption auditor.
+      # The auditor (scripts/audit-bucket-encryption.ts) runs hourly via
+      # the Helm CronJob and writes a Prometheus textfile that
+      # node_exporter exposes. Any non-zero count means at least one
+      # `uploads/<uuid>` object is neither envelope-wrapped nor
+      # SSE-KMS-encrypted — i.e. an uploader bypassed both the bucket
+      # policy and the app's own crypto. The 15m `for` lets a short-
+      # lived burst (e.g. cleanup races between blob + sidecar PUTs)
+      # self-clear on the next auditor pass without paging.
+      - alert: VizShiftBucketUnencryptedObjects
+        expr: vizshift_bucket_unencrypted_objects > 0
+        for: 15m
+        labels:
+          severity: page
+          service: vizshift
+        annotations:
+          summary: "VizShift bucket has unencrypted objects (Task #130)"
+          description: "{{ $value }} objects in the VizShift bucket are neither envelope-wrapped nor SSE-KMS-encrypted. Investigate immediately — an uploader is bypassing both the bucket policy and the app's envelope path."
+          runbook: "docs/encryption.md#periodic-auditor-defense-in-depth"
+
+      - alert: VizShiftVisualFidelityQueueDown
+        expr: |
+          vizshift_visual_fidelity_enabled == 1
+          and vizshift_visual_fidelity_queue_depth > 0
+          and (
+            vizshift_visual_fidelity_last_claim_age_seconds > 7200
+            or vizshift_visual_fidelity_oldest_pending_age_seconds > 7200
+          )
+        for: 5m
+        labels:
+          severity: page
+          service: vizshift
+        annotations:
+          summary: "Visual-fidelity sidecar appears down (>2h backlog)"
+          runbook: "docs/visual-fidelity-sidecar.md#queue-cleanup"
+
+  # Task #253 — PBIX writer degradation. Both fire only on a NON-zero
+  # RATE (not the raw counter) so a single historical event that happened
+  # at boot does not alert forever.
+  - name: vizshift.pbix-writer
+    rules:
+      - alert: VizShiftPbixWriterFallback
+        # A configured/preferred PBIX writer threw and we fell back to the
+        # legacy writer. Output is still produced, but the preferred path
+        # is broken and needs investigation.
+        expr: rate(vizshift_pbix_writer_fallback_total[15m]) > 0
+        for: 15m
+        labels:
+          severity: warn
+          service: vizshift
+        annotations:
+          summary: "VizShift PBIX writer is falling back to legacy"
+          description: "A configured/preferred PBIX writer threw and VizShift fell back to the legacy writer over the last 15m. Conversions still succeed but the preferred writer is broken."
+          runbook: "docs/conversion-engine.md#pbix-writer-selection"
+
+      - alert: VizShiftPbixWriterSidecarAbsent
+        # auto mode resolved to legacy because the pbi-tools sidecar was
+        # unavailable. EXPECTED on intentionally Linux-only installs — to
+        # silence this alert there, pin PBIX_WRITER=legacy (which takes the
+        # explicit-legacy branch and never increments this counter).
+        expr: rate(vizshift_pbix_writer_sidecar_absent_total[1h]) > 0
+        for: 30m
+        labels:
+          severity: warn
+          service: vizshift
+        annotations:
+          summary: "VizShift auto writer is using legacy because the pbi-tools sidecar is absent"
+          description: "auto writer mode resolved to the legacy writer because the pbi-tools sidecar was unavailable. If this is an intentionally Linux-only / legacy-only deployment, pin PBIX_WRITER=legacy to silence this alert; otherwise the sidecar is mis-provisioned or unreachable."
+          runbook: "docs/conversion-engine.md#pbix-writer-selection"

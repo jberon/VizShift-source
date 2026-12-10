@@ -1,0 +1,152 @@
+{{- if .Values.networkPolicy.enabled -}}
+# ----------------------------------------------------------------------
+# Default-deny: every pod in this release rejects unsolicited ingress
+# and egress unless an allow rule below permits it. Apply this BEFORE
+# the per-component policies so a misconfigured allow doesn't fall
+# through to "allow everything".
+# ----------------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "vizshift.fullname" . }}-default-deny
+  labels: {{- include "vizshift.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "vizshift.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+---
+# ----------------------------------------------------------------------
+# Web tier — accept HTTP from the ingress-controller namespace ONLY,
+# AND /metrics scraping from the monitoring namespace (Prometheus +
+# Adapter — required for the web-tier req/sec HPA metric).
+# ----------------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "vizshift.fullname" . }}-web-ingress
+  labels: {{- include "vizshift.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "vizshift.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: web
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingress.fromNamespace }}
+      ports:
+        - { protocol: TCP, port: 5000 }
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingress.monitoringNamespace }}
+      ports:
+        - { protocol: TCP, port: 5000 }
+---
+# ----------------------------------------------------------------------
+# Worker tier — accept ONLY /metrics scraping from monitoring namespace.
+# Without this rule the Prometheus Adapter cannot read
+# `vizshift_pbix_postprocess_queue_depth` from worker pods, the
+# external metric never gets samples, and the worker HPA collapses
+# to minReplicas. Verified-critical finding from Task #80 code review.
+# ----------------------------------------------------------------------
+{{- if .Values.worker.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "vizshift.fullname" . }}-worker-ingress
+  labels: {{- include "vizshift.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "vizshift.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingress.monitoringNamespace }}
+      ports:
+        - { protocol: TCP, port: 5000 }
+{{- end }}
+---
+# ----------------------------------------------------------------------
+# Egress allowlist — applies to ALL components in the release. Operators
+# MUST review these CIDRs against their network topology before applying.
+# ----------------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "vizshift.fullname" . }}-egress
+  labels: {{- include "vizshift.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "vizshift.selectorLabels" . | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS — required first, otherwise no FQDN ever resolves.
+    - to:
+      {{- range .Values.networkPolicy.egress.dns.cidrs }}
+        - ipBlock: { cidr: {{ . | quote }} }
+      {{- end }}
+      ports:
+      {{- range .Values.networkPolicy.egress.dns.ports }}
+        - { protocol: UDP, port: {{ . }} }
+        - { protocol: TCP, port: {{ . }} }
+      {{- end }}
+    # MSSQL
+    - to:
+      {{- range .Values.networkPolicy.egress.mssql.cidrs }}
+        - ipBlock: { cidr: {{ . | quote }} }
+      {{- end }}
+      ports:
+      {{- range .Values.networkPolicy.egress.mssql.ports }}
+        - { protocol: TCP, port: {{ . }} }
+      {{- end }}
+    # OpenAI / LLM gateway
+    - to:
+      {{- range .Values.networkPolicy.egress.openai.cidrs }}
+        - ipBlock: { cidr: {{ . | quote }} }
+      {{- end }}
+      ports:
+      {{- range .Values.networkPolicy.egress.openai.ports }}
+        - { protocol: TCP, port: {{ . }} }
+      {{- end }}
+    # NOTE: Vault is intentionally NOT in this allowlist. Per
+    # threat_model G12, app pods must consume the materialized k8s
+    # Secret only; External-Secrets-Operator runs in its own namespace
+    # with its own Vault AppRole and is the SOLE Vault consumer. This
+    # bounds blast radius if an app pod is compromised.
+    # KEK provider (Azure Key Vault / Thales CipherTrust — Task #73)
+    - to:
+      {{- range .Values.networkPolicy.egress.keyVault.cidrs }}
+        - ipBlock: { cidr: {{ . | quote }} }
+      {{- end }}
+      ports:
+      {{- range .Values.networkPolicy.egress.keyVault.ports }}
+        - { protocol: TCP, port: {{ . }} }
+      {{- end }}
+    # S3 / object storage
+    - to:
+      {{- range .Values.networkPolicy.egress.s3.cidrs }}
+        - ipBlock: { cidr: {{ . | quote }} }
+      {{- end }}
+      ports:
+      {{- range .Values.networkPolicy.egress.s3.ports }}
+        - { protocol: TCP, port: {{ . }} }
+      {{- end }}
+    # Windows sidecar VMs (postprocess + visual-fidelity)
+    - to:
+      {{- range .Values.networkPolicy.egress.sidecar.cidrs }}
+        - ipBlock: { cidr: {{ . | quote }} }
+      {{- end }}
+      ports:
+      {{- range .Values.networkPolicy.egress.sidecar.ports }}
+        - { protocol: TCP, port: {{ . }} }
+      {{- end }}
+{{- end }}

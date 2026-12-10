@@ -1,0 +1,1 @@
+export function isNewerVersion(candidate: string, previous: string): boolean;

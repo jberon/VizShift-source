@@ -1,0 +1,110 @@
+# docker-compose.perf.yml
+# -----------------------------------------------------------------------------
+# Local performance harness for VizShift. Stands up the app + a SQL Server
+# 2022 container + a synthetic-workload generator and exposes ports k6 can
+# point at from the host.
+#
+# Usage:
+#   docker compose -f docker-compose.perf.yml up -d --build
+#   # wait ~30s for SQL Server to come up
+#   QS_BASE_URL=http://localhost:5000 \
+#   QS_USERNAME=loadtest QS_PASSWORD=loadtest-password \
+#     k6 run perf/k6/conversion-throughput.js
+#
+# This compose file is OPS-LOCAL — it is NOT part of the production deploy
+# topology (Helm chart in Task #80 covers HA prod). It exists so a
+# developer can reproduce the published baseline numbers on a single VM.
+# -----------------------------------------------------------------------------
+version: "3.9"
+services:
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "VizShift!Perf2026"
+      MSSQL_PID: "Developer"
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql-perf-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P 'VizShift!Perf2026' -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      mssql:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      MSSQL_CONNECTION_STRING: "Server=mssql,1433;Database=vizshift;User Id=sa;Password=VizShift!Perf2026;TrustServerCertificate=true;"
+      SESSION_SECRET: "perf-session-secret-32-chars-long-aaaaaaaa"
+      SHARED_GATE_PASSWORD: "perf-gate-pw-2026!"
+      WORKER_MODE: inline
+      WORKER_BATCH_SIZE: "8"
+      WORKER_MAX_CONCURRENCY: "8"
+    ports:
+      - "5000:5000"
+
+  worker-a:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "dist/worker.cjs"]
+    depends_on:
+      app:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      MSSQL_CONNECTION_STRING: "Server=mssql,1433;Database=vizshift;User Id=sa;Password=VizShift!Perf2026;TrustServerCertificate=true;"
+      SESSION_SECRET: "perf-session-secret-32-chars-long-aaaaaaaa"
+      WORKER_MODE: external
+      WORKER_BATCH_SIZE: "8"
+      WORKER_MAX_CONCURRENCY: "8"
+
+  worker-b:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "dist/worker.cjs"]
+    depends_on:
+      app:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      MSSQL_CONNECTION_STRING: "Server=mssql,1433;Database=vizshift;User Id=sa;Password=VizShift!Perf2026;TrustServerCertificate=true;"
+      SESSION_SECRET: "perf-session-secret-32-chars-long-aaaaaaaa"
+      WORKER_MODE: external
+      WORKER_BATCH_SIZE: "8"
+      WORKER_MAX_CONCURRENCY: "8"
+
+  influxdb:
+    # k6 streams metrics here; Grafana reads from it.
+    image: influxdb:1.8
+    ports:
+      - "8086:8086"
+    environment:
+      INFLUXDB_DB: k6
+    volumes:
+      - influx-perf-data:/var/lib/influxdb
+
+  grafana:
+    image: grafana/grafana:10.4.2
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "perf"
+    depends_on:
+      - influxdb
+    volumes:
+      - grafana-perf-data:/var/lib/grafana
+
+volumes:
+  mssql-perf-data:
+  influx-perf-data:
+  grafana-perf-data:

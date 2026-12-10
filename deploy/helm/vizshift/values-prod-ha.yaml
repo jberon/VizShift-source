@@ -1,0 +1,85 @@
+# Production HA overlay — applied on top of one of the sizing tiers
+# (pilot/dept/enterprise). Tightens PDBs, mandates ESO, enforces
+# NetworkPolicy, turns on the ServiceMonitor, and pins the egress
+# allowlist. Always layer last:
+#
+#   helm install vizshift ./deploy/helm/vizshift \
+#     -f values.yaml \
+#     -f values-enterprise.yaml \
+#     -f values-prod-ha.yaml
+#
+# Operators MUST review the egress CIDRs against their actual network
+# topology before applying — the defaults here describe the reference
+# AKS-on-Azure-Stack-HCI environment.
+
+deployment:
+  profile: production
+
+externalSecrets:
+  enabled: true
+  refreshInterval: 30m
+  # Ensure the Vault path supplies the S3 connection material in addition to
+  # the application/database keys inherited from values.yaml.
+  keys:
+    - MSSQL_CONNECTION_STRING
+    - SESSION_SECRET
+    - SHARED_GATE_PASSWORD
+    - OPENAI_API_KEY
+    - OIDC_CLIENT_ID
+    - OIDC_CLIENT_SECRET
+    - SAML_IDP_METADATA_URL
+    - POSTPROCESS_SERVICE_TOKEN
+    - VISUAL_FIDELITY_SERVICE_TOKEN
+    - LINEAGE_PROVIDER
+    - PURVIEW_CLIENT_SECRET
+    - S3_ENDPOINT
+    - S3_ACCESS_KEY_ID
+    - S3_SECRET_ACCESS_KEY
+
+secret:
+  create: false   # production NEVER uses chart-managed secrets
+
+networkPolicy:
+  enabled: true
+
+web:
+  pdb:
+    enabled: true
+    minAvailable: 2     # never drain below 2 web replicas during node updates
+  # Task #124: defensively re-pin WORKER_MODE=external on the production
+  # HA overlay even though values.yaml already sets it. Helm deep-merges
+  # maps, so this survives a future overlay (or `--set web.env.X=Y`)
+  # that clobbers the env block. The application also refuses to boot
+  # in production with WORKER_MODE != external (validateProductionSecrets
+  # in server/services/secrets/provider.ts), so this overlay lines up
+  # with the runtime guard.
+  env:
+    WORKER_MODE: external
+worker:
+  pdb:
+    enabled: true
+    minAvailable: 2     # keep at least 2 workers claiming during a drain
+  env:
+    WORKER_MODE: external
+serviceMonitor:
+  enabled: true
+  interval: 15s
+
+config:
+  # S3 is the supported normal production posture. Set S3_BUCKET to the
+  # provisioned durable bucket; credentials/endpoint must be synced by ESO.
+  STORAGE_DRIVER: s3
+  S3_BUCKET: "" # required: pre-provisioned bucket name (not created by chart)
+  # server_mediated uploads must retain application-layer envelope encryption.
+  # The runtime boot guard independently rejects this mode when the flag is not
+  # true, so keep the production render and boot postures aligned.
+  ENVELOPE_ENCRYPTION_ENABLED: "true"
+  AI_GOVERNANCE_MODE: block        # production hard-blocks PHI by default
+  LINEAGE_PROVIDER: purview
+
+upload:
+  # Explicitly select one before rendering production.
+  mode: ""
+
+persistence:
+  enabled: false

@@ -1,0 +1,316 @@
+# =============================================================================
+# VizShift — default Helm values
+# =============================================================================
+# This file documents every knob, but is deliberately NOT installable alone.
+# Select an explicit posture by layering values-development.yaml, or layer a
+# sizing file followed by values-prod-ha.yaml (production must be last).
+#
+# Sizing references:
+#   - web tier scales on CPU + req/sec (k8s native HPA metrics)
+#   - worker tier scales on `vizshift_pbix_postprocess_queue_depth`
+#     scraped from /metrics by Prometheus Adapter (see README §Custom Metrics)
+#   - Windows sidecar bridges (postprocess + visual-fidelity) run as 1
+#     replica each because the actual heavy lifting happens on the
+#     dedicated Windows VMs the sidecars proxy to (see Task #79).
+# =============================================================================
+
+global:
+  # Image registry that holds the vizshift app + bridge images. Override
+  # for air-gapped customers who mirror to an internal Harbor / ACR.
+  imageRegistry: registry.example.org/vizshift
+  imagePullSecrets: []
+  # Cluster-wide labels merged onto every resource (cost-allocation, etc.)
+  labels: {}
+
+image:
+  repository: vizshift
+  tag: ""              # defaults to .Chart.AppVersion if empty
+  # Production requires sha256:<64 lowercase hex>. When set, tag is ignored
+  # and every workload uses registry/repository@sha256:... .
+  digest: ""
+  pullPolicy: IfNotPresent
+
+deployment:
+  # Required: development or production. There is intentionally no default.
+  profile: ""
+
+# -----------------------------------------------------------------------------
+# Web tier — Express + Vite + AI streaming, public ingress
+# -----------------------------------------------------------------------------
+web:
+  enabled: true
+  replicaCount: 2
+  resources:
+    requests: { cpu: "500m", memory: "1Gi" }
+    limits:   { cpu: "2",    memory: "4Gi" }
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    # Optional req/sec metric — requires a ServiceMonitor + custom
+    # Prometheus Adapter rule. README §Custom Metrics has the recipe.
+    targetRequestsPerSecond: 50
+  pdb:
+    enabled: true
+    minAvailable: 1
+  service:
+    type: ClusterIP
+    port: 5000
+  ingress:
+    enabled: false
+    className: nginx
+    annotations: {}
+    hosts:
+      - host: vizshift.example.org
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: vizshift-tls
+        hosts:
+          - vizshift.example.org
+  # Set WORKER_MODE=external on the web pods so the in-process worker
+  # never starts there — workers run as their own Deployment.
+  # Task #124: this is also enforced at runtime — the app refuses to
+  # boot in production with WORKER_MODE != external (see
+  # server/services/secrets/provider.ts → validateProductionSecrets).
+  # Inheriting overlays (pilot/dept/enterprise/prod-ha) deep-merge env,
+  # so this stays set unless an overlay explicitly clobbers it.
+  env:
+    WORKER_MODE: external
+    NODE_ENV: production
+    LOG_LEVEL: info
+
+# -----------------------------------------------------------------------------
+# Worker tier — conversion processor pool
+# -----------------------------------------------------------------------------
+worker:
+  enabled: true
+  replicaCount: 4
+  command: ["node", "dist/worker.cjs"]
+  resources:
+    requests: { cpu: "1",   memory: "2Gi" }
+    limits:   { cpu: "4",   memory: "8Gi" }
+  hpa:
+    enabled: true
+    minReplicas: 4
+    maxReplicas: 24
+    # Custom metric — wired through Prometheus Adapter. Each worker can
+    # process WORKER_MAX_CONCURRENCY=2 jobs in parallel (Task #8 batch
+    # claim), so a target of 8 jobs/replica saturates without piling up.
+    targetQueueDepthPerReplica: 8
+  pdb:
+    enabled: true
+    minAvailable: 1
+  env:
+    WORKER_MODE: external
+    WORKER_BATCH_SIZE: "8"
+    WORKER_MAX_CONCURRENCY: "2"
+    NODE_ENV: production
+
+# -----------------------------------------------------------------------------
+# Windows sidecar topology — NO Linux-side bridge pods.
+#
+# An earlier draft of this chart shipped two thin "bridge" Deployments
+# (`postprocess-bridge`, `visualfidelity-bridge`) intended to hold the
+# service tokens. Code review surfaced that the underlying app binary
+# has no such mode (`--bridge=…` flag is not consumed anywhere in
+# `server/`), so the deployments would have crash-looped on install.
+#
+# The real architecture (Task #79): the Packer-built Windows sidecar
+# VMs poll `/api/visual-fidelity/jobs/claim` + `/api/postprocess/jobs/
+# claim` directly, authenticating with the service tokens stored in
+# Windows Credential Manager. No Linux-side proxy is needed. Operators
+# who want network egress restrictions for the sidecar VMs should
+# enforce them at the firewall, not via a chart-managed pod.
+# -----------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+# Secrets — sourced from HashiCorp Vault via External-Secrets-Operator.
+# Set externalSecrets.enabled=false and populate `secret.create=true` to
+# use a chart-managed Secret for dev/CI clusters that don't run ESO.
+# -----------------------------------------------------------------------------
+externalSecrets:
+  enabled: false
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  # Vault path under which the secrets live. Per-key remoteRef is
+  # generated by the template — only the prefix is configurable.
+  vaultPath: secret/data/vizshift/prod
+  # Set of secret keys to sync. The chart materializes them into a single
+  # Secret object that the web + worker Deployments consume via envFrom.
+  keys:
+    - MSSQL_CONNECTION_STRING
+    - SESSION_SECRET
+    - SHARED_GATE_PASSWORD
+    - OPENAI_API_KEY
+    - OIDC_CLIENT_ID
+    - OIDC_CLIENT_SECRET
+    - SAML_IDP_METADATA_URL
+    - POSTPROCESS_SERVICE_TOKEN
+    - VISUAL_FIDELITY_SERVICE_TOKEN
+    - LINEAGE_PROVIDER
+    - PURVIEW_CLIENT_SECRET
+
+# Fallback chart-managed Secret (non-prod / kind smoke). Never enable
+# both this AND externalSecrets — the template enforces it.
+secret:
+  create: false
+  data: {}
+
+# -----------------------------------------------------------------------------
+# ConfigMap — non-sensitive runtime config. Merged into pod env after
+# the Secret so values here override ESO-synced values for the same key
+# (deliberate: ops can pin a non-secret like LOG_LEVEL without touching Vault).
+# -----------------------------------------------------------------------------
+config:
+  # Required by the selected profile. Supported drivers: local and s3.
+  STORAGE_DRIVER: ""
+  S3_BUCKET: ""
+  S3_REGION: us-east-1
+  AI_GOVERNANCE_MODE: redact_then_send
+  LINEAGE_PROVIDER: purview
+  WORKER_BATCH_SIZE: "8"
+  # Task #130 — UPLOAD_MODE + S3_SSE_KMS_KEY_ID are injected by the
+  # configmap.yaml template from .Values.upload below (NOT here —
+  # values.yaml isn't itself a template). Production boot guard at
+  # server/services/secrets/provider.ts refuses to start when
+  # STORAGE_DRIVER=s3 AND UPLOAD_MODE is empty/unknown.
+
+# -----------------------------------------------------------------------------
+# NetworkPolicy — default-deny ingress + egress, then explicit allow
+# for the egress endpoints we actually need. The MSSQL CIDR / OpenAI
+# endpoint / KEK provider list MUST be reviewed at every install — they
+# are the only outbound paths the workload should ever take.
+# -----------------------------------------------------------------------------
+networkPolicy:
+  enabled: true
+  # Ingress allowlist:
+  #   - web:  from the ingress controller (HTTP from users)
+  #   - both: from the monitoring namespace (Prometheus + Adapter scraping
+  #           /metrics — REQUIRED, otherwise the worker HPA's external
+  #           metric `vizshift_pbix_postprocess_queue_depth` never
+  #           gets a sample and scaling collapses to minReplicas).
+  ingress:
+    fromNamespace: ingress-nginx
+    monitoringNamespace: monitoring
+  # Egress allowlist (CIDR or fqdn — operators must pick one consistent
+  # form for their CNI; Calico/Cilium support both, stock NetworkPolicy
+  # only supports CIDR).
+  #
+  # NOTE on Vault: per threat_model G12, app pods MUST NOT reach Vault
+  # directly — that boundary is owned by External-Secrets-Operator
+  # running in its own namespace with its own SA + Vault AppRole. The
+  # app pods consume the materialized k8s Secret only. Vault is therefore
+  # NOT in this allowlist; if you need a break-glass operator pod that
+  # talks to Vault, run it in the external-secrets namespace, not here.
+  egress:
+    mssql:
+      cidrs: ["10.20.30.0/24"]
+      ports: [1433]
+    openai:
+      # Default OpenAI public endpoint; override for an Azure OpenAI
+      # private endpoint (CIDR) or an internal LLM gateway.
+      cidrs: ["0.0.0.0/0"]   # operator MUST tighten this
+      ports: [443]
+    keyVault:
+      cidrs: ["10.20.50.0/28"]
+      ports: [443]
+    s3:
+      cidrs: ["10.20.60.0/24"]
+      ports: [443]
+    sidecar:
+      # Windows sidecar VMs (Task #79). Only the bridge pods need this.
+      cidrs: ["10.20.70.0/24"]
+      ports: [8443]
+    dns:
+      # Cluster DNS — required for any FQDN resolution before egress.
+      cidrs: ["10.96.0.10/32"]
+      ports: [53]
+
+# -----------------------------------------------------------------------------
+# Pod-level security
+# -----------------------------------------------------------------------------
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+# Persistent storage for the local adapter. The same claim is mounted by web
+# and worker. keep=true adds helm.sh/resource-policy: keep so uninstall does
+# not discard uploads. Set existingClaim to use an operator-managed PVC.
+persistence:
+  enabled: false
+  existingClaim: ""
+  keep: true
+  mountPath: /var/lib/vizshift/uploads
+  accessMode: ReadWriteOnce
+  size: 100Gi
+  storageClass: ""
+  # Exact acknowledgement always required for production local storage:
+  # the independently scheduled web and worker pods share this RWX claim.
+  localStorageRiskAcknowledgement: ""
+
+# -----------------------------------------------------------------------------
+# Service account (for cloud-IAM workload identity bindings if desired)
+# -----------------------------------------------------------------------------
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+# -----------------------------------------------------------------------------
+# Observability
+# -----------------------------------------------------------------------------
+serviceMonitor:
+  enabled: true
+  namespace: ""           # empty = same as release
+  interval: 30s
+  scrapeTimeout: 10s
+  labels: {}              # extra labels to match your Prometheus selector
+  path: /metrics
+
+# -----------------------------------------------------------------------------
+# Task #130 — Browser-direct upload mode (REQUIRED in production when
+# STORAGE_DRIVER=s3; production boot guard refuses to start otherwise).
+#
+# Two modes:
+#   - server_mediated: browser PUTs to the Node tier; envelope encryption
+#     applied inline. Default-safe; web pod sees every byte (2× bandwidth).
+#   - presigned_put_with_sse_kms: browser PUTs directly to S3 with SSE-KMS
+#     pinned in the signed headers AND enforced by the bucket policy at
+#     deploy/aws/sse-kms-required-bucket-policy.json. No envelope DEK on
+#     this path; the periodic auditor (bucketAudit below) is the safety
+#     net for any object that lands without either form of encryption.
+# Set s3SseKmsKeyId when uploadMode=presigned_put_with_sse_kms.
+# -----------------------------------------------------------------------------
+upload:
+  mode: ""                # "server_mediated" | "presigned_put_with_sse_kms"
+  s3SseKmsKeyId: ""       # KMS key ARN baked into the presigned URL
+
+# -----------------------------------------------------------------------------
+# Task #130 — Periodic bucket-encryption auditor (CronJob).
+# Walks the bucket; emits vizshift_bucket_unencrypted_objects gauge via
+# Prometheus textfile collector; appends a tamper-evident
+# `bucket_encryption_audit` row.
+# -----------------------------------------------------------------------------
+bucketAudit:
+  enabled: false          # enable in prod when STORAGE_DRIVER=s3
+  schedule: "0 * * * *"   # hourly
+  textfileVolume:
+    # Either persistentVolumeClaim (preferred for prod, shared with
+    # node_exporter textfile-collector) OR hostPath (smoke clusters).
+    persistentVolumeClaim: ""
+    hostPath: "/var/lib/node_exporter/textfile_collector"

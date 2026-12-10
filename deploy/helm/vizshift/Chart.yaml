@@ -1,0 +1,27 @@
+apiVersion: v2
+name: vizshift
+description: |
+  VizShift — on-prem Qlik → Power BI migration platform.
+  Helm chart for OpenShift / AKS-on-Azure-Stack-HCI deployments. Ships
+  separate Deployments for the web tier (HPA on CPU + req/sec) and the
+  conversion worker tier (HPA on pbix_postprocess queue depth via
+  Prometheus Adapter). The Windows sidecars (postprocess +
+  visual-fidelity) poll the API directly from Packer-built VMs — no
+  Linux-side bridge pods. Closes assessment gaps G5 and G12.
+type: application
+version: 0.1.0
+appVersion: "2026.05.09"
+home: https://github.com/vizshift/vizshift
+maintainers:
+  - name: VizShift Platform Team
+    email: vizshift-platform@example.org
+kubeVersion: ">=1.27.0-0"
+keywords:
+  - qlik
+  - powerbi
+  - migration
+  - healthcare
+  - on-prem
+annotations:
+  category: Analytics
+  licenses: Proprietary

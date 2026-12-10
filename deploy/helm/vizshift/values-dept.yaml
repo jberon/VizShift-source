@@ -1,0 +1,19 @@
+# Departmental tier — ~200 active analysts, single-region with HA DB
+# (Always-On AG synchronous-commit, secondary used for log shipping).
+web:
+  replicaCount: 3
+  hpa:
+    minReplicas: 3
+    maxReplicas: 8
+  resources:
+    requests: { cpu: "500m", memory: "1Gi" }
+    limits:   { cpu: "2",    memory: "4Gi" }
+worker:
+  replicaCount: 6
+  hpa:
+    minReplicas: 6
+    maxReplicas: 16
+    targetQueueDepthPerReplica: 8
+  resources:
+    requests: { cpu: "1",    memory: "2Gi" }
+    limits:   { cpu: "4",    memory: "8Gi" }

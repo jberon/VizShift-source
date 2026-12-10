@@ -1,0 +1,11 @@
+-- 0012 — Task #550 (consolidating #430): drop `scheduled_conversions`.
+-- SQLite counterpart of mssql/0059_drop_scheduled_conversions.sql — both
+-- must stay in lock-step.
+--
+-- WHY: dead surface (no client caller, no executor ever consumed schedule
+-- rows) whose client-supplied `source_file_path` was poisoned evidence for
+-- the GET /objects/* download entitlement — `listObjectPathSubmitters` had
+-- to special-case the table away (see threat_model.md). Removing the
+-- surface makes the "server-derived paths only" rule hold by construction.
+-- Rows (inert, untrusted) are dropped with the table deliberately.
+DROP TABLE IF EXISTS scheduled_conversions;

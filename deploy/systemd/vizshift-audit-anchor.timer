@@ -1,0 +1,27 @@
+# Sprint #9 follow-up: timer that fires the audit anchor service nightly.
+#
+# Pairs with vizshift-audit-anchor.service. Default schedule is 02:15
+# local time (after the nightly pg_dump completes per docs/operations.md).
+# Adjust OnCalendar= for your maintenance window.
+#
+# Why nightly + Persistent=true:
+#   - Nightly cadence balances forensic granularity (worst-case 24h
+#     tamper window between anchors) against WORM storage cost.
+#   - Persistent=true ensures the timer fires on next boot if the host
+#     was offline during the scheduled time — anchors must not silently
+#     skip a day.
+#   - RandomizedDelaySec spreads load across a fleet so multi-instance
+#     deployments don't hammer the WORM endpoint at the same instant.
+
+[Unit]
+Description=Run VizShift audit hash-chain WORM anchor nightly
+Documentation=file:///opt/vizshift/docs/audit-integrity.md
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+RandomizedDelaySec=15min
+Persistent=true
+Unit=vizshift-audit-anchor.service
+
+[Install]
+WantedBy=timers.target

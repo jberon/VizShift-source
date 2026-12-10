@@ -1,0 +1,100 @@
+{{- if .Values.worker.enabled -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "vizshift.fullname" . }}-worker
+  labels:
+    {{- include "vizshift.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  {{- if not .Values.worker.hpa.enabled }}
+  replicas: {{ .Values.worker.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "vizshift.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  # RollingUpdate is safe — the claim CTE (WITH UPDLOCK, READPAST,
+  # ROWLOCK) means a recycled worker can't double-claim a job another
+  # worker is mid-flight on. maxUnavailable=0 keeps throughput steady.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 2
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "vizshift.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "5000"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: {{ include "vizshift.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Workers can take 30+ seconds to drain a job mid-flight; allow up
+      # to 2 minutes for graceful shutdown so a rolling update doesn't
+      # SIGKILL a worker that's just about to commit a finished conversion.
+      terminationGracePeriodSeconds: 120
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "vizshift.selectorLabels" . | nindent 20 }}
+                    app.kubernetes.io/component: worker
+      containers:
+        - name: worker
+          image: {{ include "vizshift.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: {{- toYaml .Values.worker.command | nindent 12 }}
+          ports:
+            # Workers expose /metrics on the same port as web for HPA
+            # scraping (the worker process boots a tiny metrics-only HTTP
+            # server when WORKER_MODE=external).
+            - name: metrics
+              containerPort: 5000
+          env:
+            {{- range $k, $v := .Values.worker.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "vizshift.configMapName" . }}
+            - secretRef:
+                name: {{ include "vizshift.secretName" . }}
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - { name: tmp,    mountPath: /tmp }
+            - { name: cache,  mountPath: /app/.cache }
+            {{- if .Values.persistence.enabled }}
+            - { name: storage, mountPath: {{ .Values.persistence.mountPath | quote }} }
+            {{- end }}
+          readinessProbe:
+            httpGet: { path: /api/health, port: metrics }
+            periodSeconds: 15
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /api/health, port: metrics }
+            periodSeconds: 30
+            failureThreshold: 5
+      volumes:
+        - { name: tmp,   emptyDir: {} }
+        - { name: cache, emptyDir: {} }
+        {{- if .Values.persistence.enabled }}
+        - name: storage
+          persistentVolumeClaim:
+            claimName: {{ include "vizshift.persistenceClaimName" . }}
+        {{- end }}
+{{- end }}

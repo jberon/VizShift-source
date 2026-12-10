@@ -1,0 +1,546 @@
+{
+  "release": "v0.2.0",
+  "capturedAt": "2026-07-07T02:41:29.186Z",
+  "tables": [
+    {
+      "name": "app_settings",
+      "columns": [
+        {
+          "name": "key",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "value",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "typeClass": "datetime",
+          "nullable": false
+        },
+        {
+          "name": "updated_by",
+          "typeClass": "uniqueidentifier",
+          "nullable": true
+        }
+      ],
+      "foreignKeys": []
+    },
+    {
+      "name": "audit_logs",
+      "columns": [
+        {
+          "name": "id",
+          "typeClass": "uniqueidentifier",
+          "nullable": false
+        },
+        {
+          "name": "job_id",
+          "typeClass": "uniqueidentifier",
+          "nullable": true
+        },
+        {
+          "name": "action",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "details",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "ip_address",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "user_agent",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "user_id",
+          "typeClass": "uniqueidentifier",
+          "nullable": true
+        },
+        {
+          "name": "username",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "prev_hash",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "row_hash",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "typeClass": "datetime",
+          "nullable": false
+        }
+      ],
+      "foreignKeys": []
+    },
+    {
+      "name": "conversion_approvals",
+      "columns": [
+        {
+          "name": "id",
+          "typeClass": "uniqueidentifier",
+          "nullable": false
+        },
+        {
+          "name": "job_id",
+          "typeClass": "uniqueidentifier",
+          "nullable": false
+        },
+        {
+          "name": "from_state",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "to_state",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "actor_user_id",
+          "typeClass": "uniqueidentifier",
+          "nullable": true
+        },
+        {
+          "name": "actor_username",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "reason",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "typeClass": "datetime",
+          "nullable": false
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "FK_conversion_approvals_actor_user_id",
+          "column": "actor_user_id",
+          "refTable": "users",
+          "refColumn": "id",
+          "onDelete": "NO_ACTION",
+          "onUpdate": "NO_ACTION"
+        },
+        {
+          "name": "FK_conversion_approvals_job_id",
+          "column": "job_id",
+          "refTable": "conversion_jobs",
+          "refColumn": "id",
+          "onDelete": "CASCADE",
+          "onUpdate": "NO_ACTION"
+        }
+      ]
+    },
+    {
+      "name": "conversion_jobs",
+      "columns": [
+        {
+          "name": "id",
+          "typeClass": "uniqueidentifier",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "status",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "priority",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "progress",
+          "typeClass": "int",
+          "nullable": false
+        },
+        {
+          "name": "source_file_name",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "source_file_size",
+          "typeClass": "int",
+          "nullable": false
+        },
+        {
+          "name": "source_file_type",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "source_file_path",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "output_file_name",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "output_file_path",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "record_count",
+          "typeClass": "int",
+          "nullable": true
+        },
+        {
+          "name": "field_count",
+          "typeClass": "int",
+          "nullable": true
+        },
+        {
+          "name": "error_message",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "conversion_report",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "department",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "submitted_by",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "tags",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "category",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "worker_id",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "claimed_at",
+          "typeClass": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "attempt_count",
+          "typeClass": "int",
+          "nullable": false
+        },
+        {
+          "name": "available_at",
+          "typeClass": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "terminal_reason",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "typeClass": "datetime",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "typeClass": "datetime",
+          "nullable": false
+        },
+        {
+          "name": "completed_at",
+          "typeClass": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "use_theme",
+          "typeClass": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "envelope_kek_provider",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "envelope_kek_version",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "envelope_iv",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "envelope_auth_tag",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "envelope_wrapped_dek",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "envelope_plain_size_bytes",
+          "typeClass": "int",
+          "nullable": true
+        },
+        {
+          "name": "data_class",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "workspace_target",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "approval_state",
+          "typeClass": "text",
+          "nullable": false
+        }
+      ],
+      "foreignKeys": []
+    },
+    {
+      "name": "data_mappings",
+      "columns": [
+        {
+          "name": "id",
+          "typeClass": "uniqueidentifier",
+          "nullable": false
+        },
+        {
+          "name": "job_id",
+          "typeClass": "uniqueidentifier",
+          "nullable": false
+        },
+        {
+          "name": "source_field",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "source_type",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "target_field",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "target_type",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "transformation",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "warning",
+          "typeClass": "text",
+          "nullable": true
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "data_mappings_job_fk",
+          "column": "job_id",
+          "refTable": "conversion_jobs",
+          "refColumn": "id",
+          "onDelete": "CASCADE",
+          "onUpdate": "NO_ACTION"
+        }
+      ]
+    },
+    {
+      "name": "users",
+      "columns": [
+        {
+          "name": "id",
+          "typeClass": "uniqueidentifier",
+          "nullable": false
+        },
+        {
+          "name": "username",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "password",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "role",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "email",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "department",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "typeClass": "datetime",
+          "nullable": false
+        },
+        {
+          "name": "department_allowlist",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "data_class_allowlist",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "scope_overridden",
+          "typeClass": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "scope_override_set_at",
+          "typeClass": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "scope_override_set_by",
+          "typeClass": "text",
+          "nullable": true
+        }
+      ],
+      "foreignKeys": []
+    },
+    {
+      "name": "validation_results",
+      "columns": [
+        {
+          "name": "id",
+          "typeClass": "uniqueidentifier",
+          "nullable": false
+        },
+        {
+          "name": "rule_id",
+          "typeClass": "uniqueidentifier",
+          "nullable": false
+        },
+        {
+          "name": "job_id",
+          "typeClass": "uniqueidentifier",
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "typeClass": "text",
+          "nullable": false
+        },
+        {
+          "name": "source_value",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "target_value",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "discrepancy",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "discrepancy_percent",
+          "typeClass": "int",
+          "nullable": true
+        },
+        {
+          "name": "execution_time_ms",
+          "typeClass": "int",
+          "nullable": true
+        },
+        {
+          "name": "error_message",
+          "typeClass": "text",
+          "nullable": true
+        },
+        {
+          "name": "run_at",
+          "typeClass": "datetime",
+          "nullable": false
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "validation_results_job_fk",
+          "column": "job_id",
+          "refTable": "conversion_jobs",
+          "refColumn": "id",
+          "onDelete": "NO_ACTION",
+          "onUpdate": "NO_ACTION"
+        },
+        {
+          "name": "validation_results_rule_fk",
+          "column": "rule_id",
+          "refTable": "validation_rules",
+          "refColumn": "id",
+          "onDelete": "CASCADE",
+          "onUpdate": "NO_ACTION"
+        }
+      ]
+    }
+  ]
+}

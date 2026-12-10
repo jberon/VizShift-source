@@ -1,0 +1,130 @@
+# -----------------------------------------------------------------------------
+# VizShift — single-host on-prem demo (SQL Server 2022 + app + worker)
+#
+# This file targets the "evaluate / demo on a single VM or laptop" shape, NOT
+# production HA. For production scale use the Helm chart at
+# `deploy/helm/vizshift/` (see docs/operator-handoff.md).
+#
+# Quick start (≤10 minutes from clean clone):
+#   1. ./install.sh        # generates .env, runs migrations
+#   2. docker compose up -d --build
+#   3. open http://<host>:5000
+#      (gate password is in your generated .env as SHARED_GATE_PASSWORD)
+#
+# This compose file defaults to NODE_ENV=development because the production
+# boot guards (validateProductionSecrets) refuse to start without
+# WORKER_MODE=external + a Vault/CyberArk SECRETS_PROVIDER + a non-default
+# SHARED_GATE_PASSWORD. To run this stack in production mode locally:
+#   • set NODE_ENV=production AND SHARED_GATE_PASSWORD AND WORKER_MODE=external
+#     in .env, then start with `--profile worker`:
+#       docker compose --profile worker up -d --build --scale worker=2
+#
+# Stop:    docker compose down
+# Reset:   docker compose down -v   (DESTROYS data)
+# -----------------------------------------------------------------------------
+
+services:
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"          # free for non-prod / eval; switch to "Standard"/"Enterprise" license for prod
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env (>=8 chars, upper+lower+digit+special)}
+      MSSQL_TCP_PORT: "1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+    healthcheck:
+      # /opt/mssql-tools18/bin/sqlcmd is shipped in the official 2022 image.
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -No -Q 'SELECT 1' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      mssql:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      # Override the connection string at runtime so the password lives in one
+      # place (.env's MSSQL_SA_PASSWORD) and the host is the compose service name.
+      # Enterprise mode is explicit — without DB_PROVIDER the app refuses to
+      # guess between the embedded default (sqlite) and this connection string.
+      DB_PROVIDER: mssql
+      MSSQL_CONNECTION_STRING: "Server=mssql,1433;Database=vizshift;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=true;Encrypt=true"
+      STORAGE_DRIVER: local
+      LOCAL_STORAGE_DIR: /data/storage
+      WORKER_MODE: ${WORKER_MODE:-inline}
+      NODE_ENV: ${NODE_ENV:-development}
+    ports:
+      - "${APP_PORT:-5000}:5000"
+    volumes:
+      - storage-data:/data/storage
+
+  # Optional: dedicated conversion worker process(es). Production should set
+  # WORKER_MODE=external (the boot guard in server/services/secrets/provider.ts
+  # refuses to start production with WORKER_MODE=inline) and run this profile:
+  #   docker compose --profile worker up -d --scale worker=3
+  # Job claiming uses MSSQL `WITH (UPDLOCK, READPAST, ROWLOCK)` + `OUTPUT
+  # inserted.*` so it's safe to run many workers in parallel.
+  worker:
+    profiles: ["worker"]
+    build: .
+    restart: unless-stopped
+    depends_on:
+      mssql:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      # Enterprise mode is explicit — without DB_PROVIDER the app refuses to
+      # guess between the embedded default (sqlite) and this connection string.
+      DB_PROVIDER: mssql
+      MSSQL_CONNECTION_STRING: "Server=mssql,1433;Database=vizshift;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=true;Encrypt=true"
+      STORAGE_DRIVER: local
+      LOCAL_STORAGE_DIR: /data/storage
+      WORKER_MODE: external
+      NODE_ENV: ${NODE_ENV:-development}
+    command: ["node", "dist/worker.cjs"]
+    volumes:
+      - storage-data:/data/storage
+
+  # Optional: file-drop watcher (Task #143/#144 automation pipeline).
+  # Polls one or more shared folders, POSTs new artifacts to the API's
+  # /api/watcher/ingest endpoint, then lets the normal worker pipeline
+  # take over. Run with:
+  #   docker compose --profile watcher up -d
+  # Required env in .env:
+  #   WATCHER_FOLDERS=/watch/qlik:default:high          (or WATCHER_FOLDERS_JSON)
+  #   WATCHER_SERVICE_TOKEN=<≥32 chars, same value the API checks>
+  # Bind-mount your real share to /watch via the `volumes:` block below.
+  watcher:
+    profiles: ["watcher"]
+    build: .
+    restart: unless-stopped
+    depends_on:
+      app:
+        # Wait for Dockerfile HEALTHCHECK (curl /api/health) to pass so the
+        # watcher's first POST never hits ECONNREFUSED.
+        condition: service_healthy
+    env_file: .env
+    environment:
+      WATCHER_API_BASE: ${WATCHER_API_BASE:-http://app:5000}
+      WATCHER_FOLDERS: ${WATCHER_FOLDERS:-}
+      WATCHER_FOLDERS_JSON: ${WATCHER_FOLDERS_JSON:-}
+      WATCHER_SERVICE_TOKEN: ${WATCHER_SERVICE_TOKEN:-}
+      WATCHER_POLL_INTERVAL_MS: ${WATCHER_POLL_INTERVAL_MS:-30000}
+      WATCHER_MIN_AGE_MS: ${WATCHER_MIN_AGE_MS:-5000}
+      WATCHER_FILE_GLOB: ${WATCHER_FILE_GLOB:-*.qvd|*.qvw|*.qvf}
+    command: ["node", "dist/watcher.cjs"]
+    volumes:
+      # Bind-mount your shared folder(s) here. Multiple folders supported
+      # via WATCHER_FOLDERS_JSON; mount each one to a matching path.
+      - ${WATCHER_HOST_PATH:-./watch}:/watch:ro
+
+volumes:
+  mssql-data:
+  storage-data:

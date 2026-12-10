@@ -1,0 +1,14 @@
+[Unit]
+Description=Run VizShift DR restore drill weekly
+Documentation=file:///opt/vizshift/docs/backup-restore.md
+
+[Timer]
+# Sundays at 04:15 UTC — well clear of the 02:30 UTC backup window so a
+# slow dump cannot collide with the drill of yesterday's dump.
+OnCalendar=Sun *-*-* 04:15:00 UTC
+Persistent=true
+RandomizedDelaySec=15m
+Unit=vizshift-restore-drill.service
+
+[Install]
+WantedBy=timers.target

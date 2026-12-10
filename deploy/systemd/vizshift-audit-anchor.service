@@ -1,0 +1,79 @@
+# Sprint #9 follow-up: nightly external anchoring of the audit hash chain.
+#
+# Pairs with vizshift-audit-anchor.timer. Edit the [Service] block to
+# point at your install path, service account cookie, and WORM upload
+# command (S3 Object Lock / Azure Blob immutability / NetApp SnapLock /
+# MinIO retention — pick whichever your platform team has standardized).
+#
+# Operational runbook: docs/audit-integrity.md ("Capturing the latest tail").
+#
+# Install:
+#   sudo cp deploy/systemd/vizshift-audit-anchor.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now vizshift-audit-anchor.timer
+#   systemctl list-timers vizshift-audit-anchor.timer    # verify
+#
+# Health-check from Prometheus blackbox or your monitoring of choice:
+#   systemctl is-failed vizshift-audit-anchor.service    # alert if != "inactive"
+
+[Unit]
+Description=VizShift audit hash-chain WORM anchor
+Documentation=file:///opt/vizshift/docs/audit-integrity.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=vizshift
+Group=vizshift
+WorkingDirectory=/opt/vizshift
+
+# Step 1: capture an anchor document. Exits non-zero if the chain is
+# broken — the upload (Step 2) is then skipped via `&&`, which is what
+# we want: never anchor a tampered state.
+#
+# Step 2: upload to the immutable bucket. EXAMPLE shows AWS S3 Object
+# Lock; replace with `az storage blob upload --auth-mode login ...`,
+# `mc cp ...`, or your site-specific tool. The 7-year retention matches
+# HIPAA audit retention; align with docs/operations.md.
+#
+# Pipeline contract (see header docstring of scripts/anchor-audit-chain.ts):
+#   - On success: stdout is the anchor path, exit 0.
+#   - On empty chain (greenfield, nothing to anchor): empty stdout, exit 0.
+#   - On broken chain or any error: stderr message + non-zero exit.
+#
+# The `[[ -n "$ANCHOR" ]]` guard is REQUIRED so the empty-chain case
+# skips the upload cleanly instead of running `aws s3 cp ""` against a
+# bogus path.
+ExecStart=/bin/bash -c '\
+  set -euo pipefail; \
+  ANCHOR=$(/usr/bin/tsx /opt/vizshift/scripts/anchor-audit-chain.ts \
+    --base-url https://vizshift.internal.example.org \
+    --cookie-file /etc/vizshift/anchor.cookie \
+    --out-dir /var/lib/vizshift/anchors); \
+  if [[ -n "$ANCHOR" ]]; then \
+    /usr/local/bin/aws s3 cp "$ANCHOR" \
+       "s3://compliance-anchors/vizshift/$(basename "$ANCHOR")" \
+       --object-lock-mode COMPLIANCE \
+       --object-lock-retain-until-date "$(date -d "+7 years" -u +%Y-%m-%dT%H:%M:%SZ)"; \
+  else \
+    echo "anchor-audit-chain: chain empty, nothing to upload" >&2; \
+  fi'
+
+# Hardening — least privilege for a one-shot job that only needs to read
+# its cookie and write to its anchor dir.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/vizshift/anchors
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
