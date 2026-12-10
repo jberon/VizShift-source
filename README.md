@@ -1,70 +1,290 @@
-# VizShift
+<h1 align="center">VizShift</h1>
 
-Public application source for Qlik-to-Power BI migration tooling.
+<p align="center">
+  <strong>Qlik to Power BI. With the gaps visible.</strong>
+</p>
 
-VizShift provides a browser interface for inspecting Qlik files, converting
-supported expressions and load scripts, reviewing conversion reports, and
-tracking migration work. Conversion support varies by feature; review the
-reported warnings and limitations rather than assuming every output is equivalent.
+<p align="center">
+  Inspect your Qlik assets. Translate supported logic.<br>
+  Review the decisions before trusting the result.
+</p>
 
-## Run from source
+<p align="center">
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Node.js-22%20LTS-417E38?logo=node.js&amp;logoColor=white" alt="Node.js 22 LTS"></a>
+  <a href="#architecture"><img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&amp;logoColor=white" alt="TypeScript"></a>
+  <a href="#architecture"><img src="https://img.shields.io/badge/React-18-149ECA?logo=react&amp;logoColor=white" alt="React 18"></a>
+  <a href="#public-source-scope"><img src="https://img.shields.io/badge/Status-Source%20snapshot-0F766E" alt="Status: source snapshot"></a>
+</p>
 
-Use Node.js 22 LTS, npm, and Bash for the source lifecycle scripts.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-vizshift-does">Capabilities</a> ·
+  <a href="#conversion-boundaries">Conversion boundaries</a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
+
+---
+
+Migrating a reporting estate means more than recreating charts. Expressions,
+load scripts, dependencies, source connections, and security rules all need
+attention—and a generated file is not proof that the original behavior survived.
+
+**VizShift is a self-hosted migration workspace for BI engineers, analysts, and
+platform teams moving from Qlik toward Power BI.** It brings inspection,
+supported translation, conversion reports, and migration tracking into one
+browser-based application.
+
+The goal is practical: **automate supported work and make the remaining work
+explicit.** Confidence estimates, warnings, placeholders, and manual-review
+items are part of the result, not details to hide.
+
+> [!NOTE]
+> This is the **public application-source repository**. Start locally with
+> SQLite; configure external services only when needed. It is not a Windows
+> binary release, a hosted service, or a guarantee of conversion equivalence.
+
+## What VizShift does
+
+| Area | What you can inspect or produce |
+| --- | --- |
+| **Qlik inspection** | QVD header metadata, field types, and supported readable Qlik metadata and load-script representations. |
+| **Expression translation** | DAX for supported Qlik expressions and Set Analysis patterns, with confidence and review information. |
+| **Load-script translation** | Power Query M for supported transformations and source definitions, with unsupported paths identified for review. |
+| **Source mapping** | QVD-to-upstream mappings, connection checks, and guidance for resolving missing or ambiguous sources. |
+| **Power BI generation** | Generated model/report artifacts and structural checks, alongside a conversion report explaining limitations. |
+| **Migration operations** | Job tracking, batch processing, background workers, and configurable watch-folder ingestion. |
+| **Governance** | Role-aware workflows, approval handling, and audit-trail functionality for configured shared deployments. |
+
+Optional AI assistance, Microsoft integrations, remote helpers, and external
+storage require separate configuration. They are not prerequisites for starting
+the local application.
+
+### A reviewable workflow
+
+1. **Inspect** the source and identify its fields, expressions, and dependencies.
+2. **Map** upstream data sources; resolve missing or ambiguous bindings.
+3. **Convert** supported logic and generate candidate Power BI artifacts.
+4. **Review** warnings, placeholders, confidence estimates, and manual rewrites.
+5. **Validate** the output in the target environment before accepting the migration.
+
+See the [conversion engine guide](docs/conversion-engine.md) for the pipeline,
+confidence model, and manual-review boundaries.
+
+## Quick start
+
+### Prerequisites
+
+- **Node.js 22 LTS** and npm.
+- **Git** to clone the repository.
+- **Bash** for the lifecycle scripts: a macOS/Linux shell or Git Bash on Windows.
+
+An external database and an AI provider are **not required** for local evaluation.
 
 ```bash
-npm install --include=dev
-npm run dev
+git clone https://github.com/jberon/VizShift-source.git
+cd VizShift-source
+
+npm ci --include=dev
+
+# Use the embedded database and listen only on this machine.
+DB_PROVIDER=sqlite HOST=127.0.0.1 npm run dev
 ```
 
-Open http://localhost:5000. The default local configuration uses SQLite and local
-file storage. Keep this development configuration private: a shared or networked
-deployment needs explicit authentication, storage, and security configuration.
-See [configuration](docs/configuration.md), [security](docs/security.md), and
-[installation](INSTALL.md).
+Open **<http://127.0.0.1:5000>**.
+
+Development mode uses SQLite and local file storage. Start with a non-sensitive
+test file; you do not need to configure cloud credentials to explore the
+application.
+
+> [!WARNING]
+> **SQLite mode is local single-user mode, not a shared authenticated deployment.**
+> Keep the loopback binding above. Do not expose this configuration through a
+> public tunnel or network interface. For shared use, follow the SQL Server,
+> authentication, and HTTPS configuration in the
+> [deployment guidance](docs/configuration.md).
+
+### Your first conversion
+
+1. Open the application and use a small, non-sensitive input supported by the
+   parser. Read the [format boundaries](#conversion-boundaries) before uploading
+   a native Qlik app binary.
+2. Inspect the discovered metadata and any unresolved source mappings.
+3. Run the conversion and open its report—not just the generated download.
+4. Resolve manual-review items, then verify the candidate output in Power BI
+   Desktop with the intended data sources and credentials.
+
+For the interface walkthrough, see the [user guide](docs/user-guide.md).
+
+## Conversion boundaries
+
+Good migration tooling distinguishes **generated**, **structurally checked**,
+and **validated against the original system**. Those are different claims.
+
+| Boundary | What it means in practice |
+| --- | --- |
+| **QVD metadata is not QVD data extraction.** | The in-process parser reads headers, not QVD data rows. An upstream mapping or separately deployed materialization service is needed for real table data; otherwise output can contain disclosed placeholders. |
+| **A file extension is not parser support.** | A `.qvf` or `.qvw` extension does not imply native-binary decoding. The in-process parser rejects opaque Qlik app binaries; supported readable representations are a separate case. |
+| **Not every expression has a safe automatic translation.** | Advanced Set Analysis and unsupported script semantics can require manual rewriting. Review the report instead of treating a confidence score as proof. |
+| **PBIX generation is not Desktop verification.** | Artifacts are generated and structurally validated. The repository's evidence does not establish that generated PBIX files open and refresh correctly in Power BI Desktop. Validate that independently. |
+| **Confidence is not measured accuracy.** | Per-conversion coverage and heuristic confidence are not a universal accuracy benchmark. Real measure-value comparisons require configured Qlik and Power BI endpoints and an actual run. |
+| **Integration code is not live-environment proof.** | Fabric movement needs customer configuration and a manual source/destination binding step. Recorded stub tests do not prove behavior in a live tenant. |
+
+The [capability audit](CAPABILITY_AUDIT.md) explains the evidence behind these
+boundaries. Use it when evaluating a feature rather than assuming that a
+configuration option proves end-to-end support.
+
+## Architecture
+
+The application uses **React 18, TypeScript, Vite, and TanStack Query** in the
+browser, with an **Express 5** API and a TypeScript conversion pipeline.
+**Kysely** supports the embedded SQLite path and the configured SQL Server path.
+
+```mermaid
+flowchart LR
+    UI["Browser workspace"] <--> API["Express API"]
+    API --> Jobs["Conversion jobs / workers"]
+    API <--> DB["SQLite: local<br/>SQL Server: configured"]
+    Jobs <--> DB
+    Jobs --> Output["Conversion reports<br/>Generated artifacts"]
+    Jobs -. "when configured" .-> Services["External sources<br/>AI / remote helpers"]
+```
+
+### Repository map
+
+```text
+client/        React application and UI components
+server/        API routes, conversion services, workers, and storage adapters
+shared/        Shared types, validation contracts, and domain rules
+migrations/    SQLite and SQL Server database migrations
+script/        Application build entry point
+scripts/       Development, validation, and operator utilities
+packaging/     Packaging tooling, including the Windows source
+docs/          Product, architecture, security, and operations documentation
+```
+
+See [architecture](docs/architecture.md) for request handling, ownership,
+workers, and audit behavior; see the [developer guide](docs/developer-guide.md)
+before changing those boundaries.
+
+## Development and verification
+
+After installing dependencies:
 
 ```bash
+# TypeScript checks
 npm run check
+
+# Client bundle and server/worker build outputs
 npm run build
-NODE_ENV=test npx vitest run
-NODE_ENV=test npx vitest run --config vitest.config.client.ts
+
+# A small, focused smoke subset—not the entire test suite
+NODE_ENV=test npx vitest run --config vitest.config.ts \
+  shared/connectionStatus.test.ts shared/csv.test.ts
 ```
 
-Some integration tests require separately configured services or test inputs.
-Private inputs and binary fixtures are not included in this public snapshot.
-Windows release-evidence tests require a real, configured upgrade baseline;
-the public configuration intentionally does not qualify any Windows release.
+`npm start` runs the compiled application in production mode. Review
+[configuration](docs/configuration.md) and [security](docs/security.md) before
+using it for a deployment; it is not a substitute for deployment hardening.
 
-## Repository contents
+<details>
+<summary><strong>Test scope and environment-dependent suites</strong></summary>
 
-- `client/`: React and TypeScript interface.
-- `server/`: Express API, conversion services, and storage.
-- `shared/`: shared schemas and conversion contracts.
-- `migrations/`: application database migrations.
-- `scripts/`, `script/`, and `packaging/`: development and packaging tools.
-- `docs/`: selected application and operator documentation.
+The repository contains server, shared, client, and integration tests. The
+command above deliberately runs only a small shared-code subset.
 
-This repository starts from a reviewed snapshot of current source files, **not**
-the original workspace's Git history. It excludes credentials, databases,
-uploads, generated reports, agent working notes, private build evidence, and
-GitHub automation from the separate Windows build repository.
+- Client suites use `vitest.config.client.ts`; run with `NODE_ENV=test` and
+  sharding to limit memory use.
+- Integration suites can require separate databases, services, or fixtures.
+- Private inputs and binary fixtures are not part of this source snapshot.
+- Windows release-evidence checks require a real, configured upgrade baseline.
+  The public declaration is intentionally unconfigured and does not qualify a
+  release.
 
-This is a source publication, not a hosted application deployment or a Windows
-binary release. It does not automatically stay synchronized with the development
-workspace. No build or publishing workflow is enabled here.
+Report which suites ran and which requirements were unavailable. A subset
+passing is not a full-suite pass, and a skipped integration is not a verified
+integration.
 
-## Windows packages
+</details>
 
-The Windows packaging code is provided for inspection and operator use.
-Private upgrade-baseline declarations and release evidence are intentionally
-replaced by an explicitly unconfigured declaration so the source can compile
-without disclosing them. It fails the release-verification checks by design;
-upgrade verification requires your own appropriately retained baseline.
-Do not fabricate passing evidence or bypass endpoint security controls.
-See [Windows packaging](docs/windows-desktop.md).
+## Configuration and data handling
 
-## Optional services
+**Local evaluation and shared deployment are different operating modes.**
+Before sharing an instance:
 
-AI and external connectors require your own configuration. Enabling them may
-send relevant data to those services. No credentials or live integration data
-are included. Review [automation limits](docs/automation.md) and
-[capability details](CAPABILITY_AUDIT.md) before relying on a conversion.
+- Follow the configured SQL Server deployment path and enforce authentication.
+  Do not enable authentication-bypass or portal-only settings as a shortcut.
+- Configure HTTPS, secrets, storage access, backups, and retention for your
+  environment.
+- Review outbound services before enabling AI, connectors, object storage, or
+  remote helpers. Their data flows depend on your configuration.
+- Treat uploaded QVD files as potentially sensitive: reading only a header does
+  **not** mean the uploaded file contains no data rows.
+- Validate generated artifacts with representative, authorized test data before
+  using them for operational reporting.
+
+Use [`.env.example`](.env.example) as a configuration reference, not as a
+production secrets file. Never commit real credentials or uploaded customer
+data. See [security](docs/security.md), [AI governance](docs/ai-governance.md),
+and the [operator handoff](docs/operator-handoff.md) for deployment-specific
+responsibilities.
+
+## Documentation
+
+| I want to… | Start here |
+| --- | --- |
+| Understand the application | [User guide](docs/user-guide.md) |
+| Understand translation and confidence | [Conversion engine](docs/conversion-engine.md) |
+| Evaluate what the code actually proves | [Capability audit](CAPABILITY_AUDIT.md) |
+| Configure an installation | [Configuration](docs/configuration.md) |
+| Understand security and data handling | [Security](docs/security.md) · [AI governance](docs/ai-governance.md) |
+| Change the code or use the API | [Developer guide](docs/developer-guide.md) · [API reference](docs/api-reference.md) |
+| Operate and recover an installation | [Operator handoff](docs/operator-handoff.md) · [Backup and restore](docs/backup-restore.md) |
+| Inspect Windows packaging | [Windows desktop documentation](docs/windows-desktop.md) |
+
+Browse the [documentation index](docs/README.md) for the full set of guides.
+Some operator documentation describes infrastructure or private release inputs
+that this public source snapshot intentionally does not include.
+
+## Public source scope
+
+This repository began as a **reviewed snapshot of current application source**,
+not an export of the original workspace's Git history.
+
+It excludes live credentials, databases, uploads, generated reports, private
+working notes, and private Windows build evidence. It is not automatically
+synchronized with the development workspace, and it does not include the
+private build repository's GitHub automation.
+
+**Windows packaging:** the source is available for inspection and operator
+use, but this repository is not a verified Windows release. Its upgrade-baseline
+declaration is deliberately unconfigured so the application can compile without
+publishing private evidence. Release-verification checks fail closed until a
+real, appropriately retained baseline is configured. Do not fabricate evidence
+or bypass endpoint security controls to make a check pass.
+
+## Contributing
+
+Focused bug reports, reproducible cases, and well-scoped pull requests are
+welcome.
+
+1. **Start with a specific problem.** Describe the input type, expected result,
+   actual result, and any relevant conversion warning.
+2. **Use synthetic examples.** Never attach credentials, patient information,
+   customer exports, or private build evidence to an issue or pull request.
+3. **Keep changes focused.** Preserve existing review flags and fail-closed
+   behavior; do not make an unsupported conversion look successful.
+4. **Show your verification.** Run the typecheck, build, and tests relevant to
+   your change. State any environment-dependent checks you could not run.
+
+[Open an issue](https://github.com/jberon/VizShift-source/issues) or
+[submit a pull request](https://github.com/jberon/VizShift-source/pulls).
+For a security concern, request a private reporting channel before sharing
+sensitive details; do not publish exploit instructions or secrets in an issue.
+
+## License and attribution
+
+[`package.json`](package.json) declares **MIT** license metadata. This snapshot
+does not yet include a standalone `LICENSE` file.
+
+Qlik, Power BI, and Microsoft Fabric names belong to their respective owners.
